@@ -1,17 +1,9 @@
-// 剪辑区核心数据模型（实例 / 存在 / 关键帧）——最小、自洽，不带旧 behaviors 的兼容包袱。
-//
-// 只回答三件事：
-//   1. 这一段里有哪些实例（id + 原型 + 出生时的基础布局）；
-//   2. 每个实例活在哪一段（existence：clip 内绝对时间；渐入渐出贴两端）；
-//   3. 活着的时候姿态怎么变（motion：底层按通道存关键帧，关键帧时间相对存在起点）。
-//
-// 不在这一层的东西：字幕、分组、素材私有动作（type/morph/强调/外部动作）、跨段 carry。
-// 片段级镜头 `camera` 挂在本文件末尾：它不是某个实例的通道，时间用 clip 内绝对秒（不是实例局部秒）。
-// 其他东西各自是独立层，等核心稳定后再挂上来；本文件不为它们留万能字段。
-//
-// 关键帧时间 `t` 是**相对存在起点**的局部秒数，范围 [0, existence.dur]：
-// 整体挪动存在块时关键帧原样跟着走，不需要改每个关键帧的 t。
+// 剪辑区核心数据模型（实例 / 存在 / 关键帧）——最小、自洽，不带旧 behaviors 兼容包袱。
+// 只回答三件事：有哪些实例（id + 原型 + 初布局）；每个实例活在哪一段（existence，clip 内绝对秒）；活着时姿态怎么变（motion 关键帧，时间相对存在起点）。
+// 不在这一层：字幕、分组、素材私有动作、跨段 carry。片段级镜头 camera 独立挂末尾（clip 内绝对秒，不是实例局部秒）。
+// 关键帧时间 t 是相对存在起点的局部秒数，范围 [0, existence.dur]；整体挪存在块时关键帧原样跟着走。
 import { z } from 'zod';
+import { clipAudioIssues, CoreAudioBlockSchema } from './audio.ts';
 import { DurationSchema, IdSchema, InstanceIdSchema, SecsSchema } from './primitives.ts';
 
 /** 相邻两个关键帧之间的过渡：线性 / 缓入缓出 / 定格式保持。`ease` 写在段起点那一帧上。 */
@@ -346,6 +338,8 @@ export const ClipCoreSchema = z
       z.object({ kind: z.literal('fade'), dur: DurationSchema }).strict(),
     ]),
     instances: z.array(ClipInstanceSchema),
+    /** 子轨音频块（片段内配音等）；时间用 clip 内绝对秒，与视觉实例完全分开。 */
+    audio: z.array(CoreAudioBlockSchema).optional(),
     /** 片段级镜头轨道；缺省 = 整段看完整画幅（等价于 cx=w/2, cy=h/2, zoom=1）。 */
     camera: CoreCameraSchema.optional(),
   })
@@ -381,6 +375,9 @@ export const ClipCoreSchema = z
         });
       }
     });
+    for (const issue of clipAudioIssues(clip.audio ?? [], clip.duration)) {
+      ctx.addIssue({ code: 'custom', path: ['audio', issue.index, issue.field], message: issue.message });
+    }
     if (clip.exit.kind === 'fade' && clip.exit.dur > clip.duration + 1e-9) {
       ctx.addIssue({
         code: 'custom',

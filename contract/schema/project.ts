@@ -8,6 +8,7 @@
 // 改它只影响"下一帧算在哪"，与账本无关。口径变更见 change.log #019 / #043。
 import { z } from 'zod';
 import { SCHEMA_VERSION } from '../version.ts';
+import { CoreAudioBlockSchema } from './audio.ts';
 import { IdSchema, RelPathSchema, SecsSchema } from './primitives.ts';
 
 /** 拍子表（arch-2 E11）：整部片一份，不进 clip；渲染器根本不知道有它。 */
@@ -123,6 +124,8 @@ export const ProjectSchema = z
     /** 取景宽高比与是否锁定（arch-3 F4）。放工程一级：换一段不改画幅。 */
     framing: z.object({ aspect: z.number().finite().positive(), lock: z.boolean() }),
     beats: BeatMapSchema.optional(),
+    /** 主轨音频（一般 BGM）：at/dur 用全片全局秒，时间轴下方独立音频轨。覆盖到子 clip 时子轨不重复显示。 */
+    mainAudio: z.array(CoreAudioBlockSchema).optional(),
     background: z.string().min(1).optional(),
     /** 命名落点；缺省用 `DEFAULT_MARKS`（32 个）。id 唯一由下面的 superRefine 判。 */
     marks: z.array(MarkSchema).optional(),
@@ -142,6 +145,13 @@ export const ProjectSchema = z
         ctx.addIssue({ code: 'custom', path: ['marks', i, 'id'], message: `落点名 "${mark.id}" 重复` });
       }
       seen.add(mark.id);
+    });
+    const seenAudio = new Set<string>();
+    project.mainAudio?.forEach((block, i) => {
+      if (seenAudio.has(block.id)) {
+        ctx.addIssue({ code: 'custom', path: ['mainAudio', i, 'id'], message: `主轨音频 id "${block.id}" 重复` });
+      }
+      seenAudio.add(block.id);
     });
   });
 

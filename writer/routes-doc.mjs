@@ -4,11 +4,18 @@ import { createProto, exportFilm } from './projectops.mjs';
 import { createCodeProto } from './proto-code.mjs';
 import { duplicateProto, renameProto, deleteProto } from './proto-ops.mjs';
 import { readDoc, readProject } from './read.mjs';
+import { listProjectTree } from './fslist.mjs';
 import { WriteError, undo, writeDoc } from './write.mjs';
 import { readBody, send } from './http-io.mjs';
 
 /** 接住文档层请求就返回 true；没接住由 server.mjs 回 404。 */
 export async function matchDocRoute(req, url, { res, root, fsRoot }) {
+  // 音频文件树：只列工程内音频文件 + 祖先目录，不读内容，供右侧属性坞的音频选择器用。
+  if (req.method === 'GET' && url.pathname === '/fs/tree') {
+    send(res, 200, { ok: true, ...(await listProjectTree(root)) });
+    return true;
+  }
+
   if (req.method === 'GET' && url.pathname === '/scene') {
     const scene = await readProject(root);
     send(res, 200, { ok: true, ...scene });

@@ -43,3 +43,50 @@ export async function listDir(targetPath, fsRoot) {
     entries,
   };
 }
+
+const TREE_SKIP = new Set(['.git', 'node_modules', 'dist', '.cache', '__pycache__']);
+const AUDIO_EXTS = new Set(['.wav', '.mp3', '.ogg', '.m4a', '.aac', '.flac', '.webm', '.opus']);
+const TREE_MAX_DEPTH = 5;
+const TREE_MAX_ENTRIES = 500;
+
+/**
+ * 工程内音频文件树（只读、不读内容）：只列音频文件及其祖先目录。
+ * 受 --project 根约束（resolveWithin），跳过隐藏目录 / 依赖 / 产物目录，限制深度与条目数。
+ * 返回 `{ path, entries: [{ name, path, type:'dir', children } | { name, path, type:'file' }] }`。
+ */
+export async function listProjectTree(projectRoot) {
+  const rootAbs = path.resolve(projectRoot);
+  let count = 0;
+  const walk = async (absDir, relDir, depth) => {
+    let dirents;
+    try {
+      dirents = await readdir(absDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const sorted = [...dirents].sort((a, b) => a.name.localeCompare(b.name));
+    const nodes = [];
+    for (const entry of sorted) {
+      if (count >= TREE_MAX_ENTRIES) break;
+      if (entry.name.startsWith('.') || TREE_SKIP.has(entry.name)) continue;
+      const rel = relDir === '' ? entry.name : `${relDir}/${entry.name}`;
+      const abs = path.join(absDir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth >= TREE_MAX_DEPTH) continue;
+        const children = await walk(abs, rel, depth + 1);
+        if (children.length > 0) {
+          count += 1;
+          nodes.push({ name: entry.name, path: rel, type: 'dir', children });
+        }
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!AUDIO_EXTS.has(ext)) continue;
+        count += 1;
+        nodes.push({ name: entry.name, path: rel, type: 'file' });
+      }
+    }
+    return nodes;
+  };
+  const entries = await walk(rootAbs, '', 0);
+  return { path: rootAbs, entries };
+}

@@ -23,7 +23,6 @@ import {
   addInstanceOf,
   addTextInstance,
   emptyClipOf,
-  emptyMaterialReason,
   materialIssueOf,
   messageOf,
   newClipEntry,
@@ -36,6 +35,7 @@ import { beatLoopRanges, beatTimesOf, loopBeatTimesOf } from '../../runtime/beat
 import { clipBeatTimelineOf, clipStartOf } from './clip-playback.ts';
 import { rightPanelOf } from './clip-selection.ts';
 import { useClipTransport } from './useClipTransport.ts';
+import { useAudioPlayback } from './useAudioPlayback.ts';
 import { useClipShortcuts } from './useClipShortcuts.ts';
 import { useDeleteSelection } from './useClipSelection.ts';
 import { cameraPendingAt, focusCameraOnInstance, pinCameraKey } from './clip-camera.ts';
@@ -57,6 +57,10 @@ import { ClipInspector } from './ClipInspector.tsx';
 import { CameraInspector } from './CameraInspector.tsx';
 import { ClipPanel } from './ClipPanel.tsx';
 import { ClipClipList } from './ClipClipList.tsx';
+import { AudioInspector } from '../components/clip/AudioInspector.tsx';
+import { ClipBuiltinMaterials, ClipOtherMaterials } from './ClipMaterialLists.tsx';
+import { useClipAudioEdit } from './useClipAudioEdit.ts';
+import { useClipAudioSelection } from './useClipAudioSelection.ts';
 
 export interface ClipShellProps {
   readonly project: Project;
@@ -219,6 +223,15 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
   });
   const shownClip = clipPreview ?? clip;
   const shownProject = projectPreview ?? project;
+  const clearOtherSelection = useCallback((): void => {
+    setSelectedBeatAt(null); setSelectedId(null); setSelectedKey(null); setCameraSelected(false);
+    setSelectedCameraKey(null); setCameraPending(null); setPending(null);
+  }, []);
+  const { selectedAudio, selectedAudioBlock, selectAudio, clearAudio } = useClipAudioSelection(
+    shownProject,
+    shownClip,
+    clearOtherSelection,
+  );
   const film = useClipFilm(target, project, file, clip);
   const filmClips = film.clips;
   /** 全片 clip 文档缓存（当前编辑段用会话里的最新版本覆盖）：左栏搜索与 CLIPLAB 共用。 */
@@ -376,6 +389,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     setCameraSelected(false);
     setSelectedCameraKey(null);
     setCameraPending(null);
+    clearAudio();
   }, [project.clips, file]);
 
   // 主轴：把还没缓存的片段的时长 / 转场读出来（只读 /doc，不碰剪辑会话）。
@@ -497,6 +511,10 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     filmLoopRanges,
   });
 
+  // 试听：片段内轴只播子轨；主轴成片播主轨 + 各段子轨（混音）；暂停 / 卸载自动停。
+  const filmAudioClips = (filmClips ?? []).filter((item): item is ClipCore => item !== null);
+  useAudioPlayback({ axis, clip: shownClip, project: shownProject, clips: filmAudioClips, t, filmT, playing, filmPlaying, target });
+
   /** 逐拍动作给全局快捷键 effect 用的稳定入口。 */
   const stepActionRef = useRef<() => void>(() => {});
   stepActionRef.current = () => {
@@ -518,7 +536,12 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     ui: { setSelectedCameraKey, setCameraPending, setSelectedKey, setSelectedId, setPending, setProblem },
   });
 
-  // 全局快捷键：空格（按住=抓手，未拖松手=播放/暂停）、Ctrl+Space 逐拍播放、Ctrl+Z、F、Ctrl+0、Delete/Backspace 删选中（拍点/关键帧/镜头帧/实例）。焦点在按钮上也生效，只有输入框里让路。
+  const audioEdit = useClipAudioEdit({
+    axis, t, filmT, hasClips: project.clips.length > 0, shownProject, shownClip, selectedAudio,
+    previewProject, saveProject, commitClip, session, selectAudio, clearAudio, setProblem, deleteSelection,
+  });
+
+  // 全局快捷键：空格（按住=抓手，未拖松手=播放/暂停）、Ctrl+Space 逐拍播放、Ctrl+Z、F、Ctrl+0、Delete/Backspace 删选中（拍点/关键帧/镜头帧/音频/实例）。焦点在按钮上也生效，只有输入框里让路。
   const undoActionRef = useRef<() => void>(() => {});
   const { spaceHeld, markSpacePanned } = useClipShortcuts({
     selectedId,
@@ -526,7 +549,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     stepPlay: () => { stepActionRef.current(); },
     requestFocus,
     togglePlay,
-    deleteSelection,
+    deleteSelection: audioEdit.deleteSelectionAny,
   });
 
   const selected = useMemo(
@@ -555,6 +578,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
   const selectInstance = useCallback(
     (id: string | null, fit = false): void => {
       setSelectedBeatAt(null);
+      clearAudio();
       setSelectedId(id);
       setSelectedKey(null);
       setCameraSelected(false);
@@ -564,9 +588,10 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     [requestFocus],
   );
 
-  /** 选中拍点：与实例 / 镜头选中互斥，Delete 才有唯一目标；拍点已随工程清空时传 null 只取消拍点选中。 */
+  /** 选中拍点：与实例 / 镜头 / 音频选中互斥，Delete 才有唯一目标；拍点已随工程清空时传 null 只取消拍点选中。 */
   const selectBeat = useCallback((at: number | null): void => {
     setSelectedBeatAt(at);
+    clearAudio();
     if (at === null) return;
     setSelectedId(null);
     setSelectedKey(null);
@@ -575,9 +600,10 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     setCameraPending(null);
   }, []);
 
-  /** 选中镜头（点镜头轨 / 画布取景框 / 镜头面板）：与实例选中互斥。 */
+  /** 选中镜头（点镜头轨 / 画布取景框 / 镜头面板）：与实例 / 音频选中互斥。 */
   const selectCamera = useCallback((): void => {
     setSelectedBeatAt(null);
+    clearAudio();
     setSelectedId(null);
     setSelectedKey(null);
     setCameraSelected(true);
@@ -585,6 +611,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
 
   const selectCameraKey = useCallback((key: number | null): void => {
     setSelectedBeatAt(null);
+    clearAudio();
     setSelectedCameraKey(key);
   }, []);
 
@@ -592,6 +619,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     setCameraPending(next);
     if (next !== null) {
       setSelectedBeatAt(null);
+      clearAudio();
       setSelectedId(null);
       setSelectedKey(null);
       setCameraSelected(true);
@@ -656,6 +684,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       setSelectedCameraKey(null);
       setCameraPending(null);
       setSelectedBeatAt(null);
+      clearAudio();
       setAxis('clip');
       requestFocus('frame');
     },
@@ -676,6 +705,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       setCameraSelected(false);
       setSelectedCameraKey(null);
       setCameraPending(null);
+      clearAudio();
     },
     [file, startOfClip, clearClipStep, stopFilmPlay],
   );
@@ -691,6 +721,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     setCameraSelected(false);
     setSelectedCameraKey(null);
     setCameraPending(null);
+    clearAudio();
   }, [file, startOfClip, clearClipStep, stopFilmPlay]);
 
   const createClip = useCallback(async (): Promise<{ ok: true; file: string } | { ok: false; error: string }> => {
@@ -712,6 +743,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       setCameraSelected(false);
       setSelectedCameraKey(null);
       setCameraPending(null);
+      clearAudio();
       setAxis('clip');
       return { ok: true, file: entry.file };
     } catch (error) {
@@ -818,6 +850,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       setCameraPending(null);
       setSelectedCameraKey(keyT);
       setCameraSelected(true);
+      clearAudio();
       setSelectedId(null);
       setSelectedKey(null);
       setProblem(null);
@@ -834,6 +867,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       session.commit(result.clip, `镜头聚焦 ${selected.id} @ ${result.keyT.toFixed(2)}s`);
       setCameraPending(null);
       setCameraSelected(true);
+      clearAudio();
       setSelectedId(null);
       setSelectedKey(null);
       setSelectedCameraKey(result.keyT);
@@ -869,6 +903,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     hasClip: shownClip !== null,
     cameraSelected,
     hasSelected: selected !== null,
+    hasAudio: selectedAudioBlock !== null && selectedAudio !== null,
   });
 
   // 实测控制面（dev only）：`window.CLIPLAB`。每次渲染重挂，闭包都拿当前会话与最新最写盘链。
@@ -1008,90 +1043,20 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
               </ul>
             )}
 
-            <div className="clip-left-head">
-              <span>固有素材</span>
-              <span className="clip-left-count">2</span>
-            </div>
-            <ul className="clip-proto-list clip-builtin-list" data-testid="builtin-materials">
-              <li>
-                <button
-                  type="button"
-                  data-testid="add-textbox"
-                  title="加入一个文字框（剪辑区固有素材，不依赖原型；宽度限制换行，高度自动包住文字不裁剪）"
-                  disabled={clip === null}
-                  onClick={addTextBox}
-                >
-                  <span className="clip-builtin-icon">T</span>
-                  <span className="clip-inst-name">文字框</span>
-                  <span className="clip-proto-engine">固有</span>
-                  <span className="clip-proto-add">＋</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  data-testid="add-card"
-                  title="加入一个卡片（剪辑区固有素材：宽高独立自由拉伸、圆角、填充、描边、平移旋转）"
-                  disabled={clip === null}
-                  onClick={addCard}
-                >
-                  <span className="clip-builtin-icon clip-card-icon" aria-hidden="true" />
-                  <span className="clip-inst-name">卡片</span>
-                  <span className="clip-proto-engine">固有</span>
-                  <span className="clip-proto-add">＋</span>
-                </button>
-              </li>
-            </ul>
-
-            <div className="clip-left-head">
-              <span>其他素材</span>
-              <span className="clip-left-count">{prototypes.length}</span>
-            </div>
-            {prototypes.length === 0 ? (
-              <p className="clip-left-empty">工程里还没有其他原型素材：可以去绘画台做一份，或直接用上面的固有素材。</p>
-            ) : (
-              <ul className="clip-proto-list" data-testid="other-materials">
-                {prototypes.map((proto) => {
-                  const empty = emptyMaterialReason(proto);
-                  const procIssue = proto.engine === 'code' ? procMaterials.errors.get(proto.kind) : undefined;
-                  return (
-                    <li key={proto.kind}>
-                      <button
-                        type="button"
-                        className={empty === null ? undefined : 'clip-proto-empty'}
-                        data-testid={`material-${proto.kind}`}
-                        data-empty={empty === null ? '0' : '1'}
-                        data-code-error={procIssue === undefined ? '0' : '1'}
-                        title={
-                          procIssue !== undefined
-                            ? `程序化素材加载失败：${procIssue}`
-                            : empty === null
-                              ? `加一个 ${proto.kind} 实例（存在块从播放头开始 2s，居中落在画幅里）`
-                              : `空素材：素材「${proto.kind}」${empty}，加入会被拦截；请先去绘画台给它补上图形。`
-                        }
-                        disabled={clip === null}
-                        onClick={() => addInstance(proto)}
-                      >
-                        <span className={`clip-dot clip-dot-${proto.engine}`} />
-                        <span className="clip-inst-name">{proto.kind}</span>
-                        {empty === null ? null : (
-                          <span className="clip-proto-warn" data-testid="material-empty-tag">
-                            空
-                          </span>
-                        )}
-                        {procIssue === undefined ? null : (
-                          <span className="clip-proto-warn" data-testid="material-error-tag" title={procIssue}>
-                            错
-                          </span>
-                        )}
-                        <span className="clip-proto-engine">{proto.engine}</span>
-                        <span className="clip-proto-add">＋</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <ClipBuiltinMaterials
+              axis={axis}
+              hasClips={project.clips.length > 0}
+              hasClip={clip !== null}
+              onAddText={addTextBox}
+              onAddCard={addCard}
+              onAddAudio={audioEdit.addAudio}
+            />
+            <ClipOtherMaterials
+              prototypes={prototypes}
+              materialErrors={procMaterials.errors}
+              hasClip={clip !== null}
+              onAddInstance={addInstance}
+            />
           </>
         ) : null}
       </aside>
@@ -1258,6 +1223,8 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
                     onSeekFilm={seekFilm}
                     onPreviewProject={previewProject}
                     onCommitProject={saveProject}
+                    selectedAudioId={selectedAudio?.scope === 'main' ? selectedAudio.id : null}
+                    onSelectAudio={(id) => selectAudio('main', id)}
                     timelineViewRef={mainTimelineViewRef}
                   />
                 ) : shownClip === null ? null : (
@@ -1265,6 +1232,8 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
                     clip={shownClip}
                     t={t}
                     selectedId={selectedId}
+                    selectedAudioId={selectedAudio?.scope === 'clip' ? selectedAudio.id : null}
+                    onSelectAudio={(id) => selectAudio('clip', id)}
                     selectedKey={selectedKey}
                     playing={playing}
                     onSelect={(id) => selectInstance(id)}
@@ -1315,7 +1284,21 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
         className={rightOpen ? 'clip-right' : 'clip-right collapsed'}
         style={rightOpen ? { width: rightW } : undefined}
       >
-        {rightPanel === 'closed' ? null : rightPanel === 'panel' || shownClip === null ? (
+        {rightPanel === 'closed' ? null : rightPanel === 'audio' && selectedAudio !== null && selectedAudioBlock !== null ? (
+          <AudioInspector
+            scope={selectedAudio.scope}
+            block={selectedAudioBlock}
+            project={shownProject}
+            clip={shownClip}
+            target={target}
+            onPreviewClip={setClipPreview}
+            onCommitClip={commitClip}
+            onPreviewProject={previewProject}
+            onSaveProject={saveProject}
+            onRemove={audioEdit.removeSelectedAudio}
+            onCollapse={toggleRight}
+          />
+        ) : rightPanel === 'panel' || shownClip === null ? (
           <ClipPanel
             clip={shownClip}
             project={shownProject}

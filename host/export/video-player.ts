@@ -2,6 +2,8 @@
 // 不引框架、不发网络请求；首帧默认暂停，支持 ?t= 定格调试与空格/方向键快捷操作。
 import type { ExportPayload } from './types.ts';
 import type { ExportRuntime } from './stage.ts';
+import { createExportAudio } from './audio.ts';
+import type { ExportAudio } from './audio.ts';
 import { buildFilmTimeline, filmFrameAt } from '../../runtime/film.ts';
 import { bindFullscreen, formatClock, q, query } from './dom.ts';
 import { svgIcon } from './icons.ts';
@@ -66,6 +68,7 @@ function renderVideo(
   canvas: HTMLCanvasElement,
   runtime: ExportRuntime,
   state: VideoState,
+  audio: ExportAudio,
 ): void {
   const el = {
     time: q(shell, 'vp-time'),
@@ -88,6 +91,7 @@ function renderVideo(
     el.play.innerHTML = svgIcon(state.playing ? 'pause' : 'play', 17);
     el.play.setAttribute('aria-label', state.playing ? '暂停' : '播放');
   }
+  audio.sync(state.t, state.playing, state.speed);
 }
 
 function bindVideoKeyboard(state: VideoState, actions: Pick<PlaybackActions, 'togglePlay' | 'seekTo'> & { fullscreen: () => void }): void {
@@ -124,8 +128,9 @@ function createPlayback(
   runtime: ExportRuntime,
   state: VideoState,
   seek: HTMLInputElement,
+  audio: ExportAudio,
 ): PlaybackActions {
-  const render = (): void => renderVideo(shell, canvas, runtime, state);
+  const render = (): void => renderVideo(shell, canvas, runtime, state, audio);
   const tick = (stamp: number): void => {
     if (!state.playing) return;
     const dt = Math.min(Math.max((stamp - state.lastTs) / 1000, 0), 0.1);
@@ -195,7 +200,8 @@ export function mountVideoPlayer(root: HTMLElement, runtime: ExportRuntime): () 
     lastTs: 0,
     raf: 0,
   };
-  const actions = createPlayback(shell, canvas, runtime, state, seek);
+  const audio = createExportAudio(payload);
+  const actions = createPlayback(shell, canvas, runtime, state, seek, audio);
   const playBtn = q<HTMLButtonElement>(shell, 'vp-play');
   playBtn.innerHTML = svgIcon('play', 17);
   playBtn.addEventListener('click', actions.togglePlay);
@@ -205,6 +211,7 @@ export function mountVideoPlayer(root: HTMLElement, runtime: ExportRuntime): () 
   speed.addEventListener('change', () => {
     state.speed = Number(speed.value) || 1;
     shell.dataset.speed = String(state.speed);
+    audio.sync(state.t, state.playing, state.speed);
   });
   const stopFull = bindFullscreen(shell, fullBtn, (full) => {
     shell.classList.toggle('film-shell-fullscreen', full);
@@ -214,9 +221,10 @@ export function mountVideoPlayer(root: HTMLElement, runtime: ExportRuntime): () 
   });
   bindVideoKeyboard(state, { ...actions, fullscreen: () => fullBtn.click() });
   shell.dataset.speed = '1';
-  renderVideo(shell, canvas, runtime, state);
+  renderVideo(shell, canvas, runtime, state, audio);
   return () => {
     actions.stop();
+    audio.dispose();
     stopFull();
   };
 }

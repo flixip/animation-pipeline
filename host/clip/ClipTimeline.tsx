@@ -29,12 +29,17 @@ import { round4 } from './clip-ops.ts';
 import { assignLane, ensureExplicitLanes, laneDropConflict, resolveLanes } from './clip-lanes.ts';
 import { nearestRowBandIndex } from './clip-z.ts';
 import { ClipBlock, ROW_DIVIDER, rowHeightOf } from './ClipBlock.tsx';
+import { ClipAudioRow } from '../components/clip/ClipAudioLane.tsx';
+import { ClipTimelinePlayhead } from './ClipTimelinePlayhead.tsx';
 
 export interface ClipTimelineProps {
   readonly clip: ClipCore;
   /** 播放头（clip 内绝对秒）。 */
   readonly t: number;
   readonly selectedId: string | null;
+  /** 子轨音频选中 id；null = 没选中音频。 */
+  readonly selectedAudioId?: string | null;
+  readonly onSelectAudio?: (id: string | null) => void;
   /** 选中的关键帧（相对选中的那个实例出生时刻的局部秒）；null = 没选中任何一帧。 */
   readonly selectedKey: number | null;
   readonly playing: boolean;
@@ -138,6 +143,8 @@ export function ClipTimeline({
   clip,
   t,
   selectedId,
+  selectedAudioId = null,
+  onSelectAudio,
   selectedKey,
   playing,
   onSelect,
@@ -917,16 +924,8 @@ export function ClipTimeline({
               <div className="clip-tl-empty">还没有存在块：左侧「素材」里加一个实例</div>
             ) : null}
           </div>
-          <div className="clip-tl-playhead" data-testid="playhead" style={{ left: xOf(t, pps) }}>
-            <span className="clip-tl-knob" />
-            <span
-              className="clip-tl-playhead-hit"
-              onPointerDown={onSeekDown}
-              onPointerMove={onSeekMove}
-              onPointerUp={onSeekUp}
-              onPointerCancel={onSeekUp}
-            />
-          </div>
+          <ClipAudioRow clip={clip} pps={pps} selectedAudioId={selectedAudioId} onSelectAudio={onSelectAudio} onCommit={onCommit} onError={setDragHint} />
+          <ClipTimelinePlayhead t={t} pps={pps} onSeekDown={onSeekDown} onSeekMove={onSeekMove} onSeekUp={onSeekUp} />
         </div>
       </div>
     </div>

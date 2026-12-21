@@ -14,7 +14,7 @@ export interface ExportPayload {
   readonly prototypes: readonly Prototype[];
   /** 相对路径（如 prototypes/cube3d/code.js）→ 源码文本。 */
   readonly codes: Readonly<Record<string, string>>;
-  /** 相对路径（如 media/a.png）→ data:image/...;base64,...。 */
+  /** 相对路径（图片 media/a.png / 音频 media/audio/a.wav）→ data:...;base64,...。 */
   readonly assets: Readonly<Record<string, string>>;
   /** PPT 播放器页内拍点（与 clips 一一对应；视频播放器也顺带写入，便于调试）。 */
   readonly plans: readonly PptPagePlan[];

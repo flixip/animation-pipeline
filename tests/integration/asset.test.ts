@@ -2,7 +2,7 @@
 //
 // 这里只测 writer 的边界，不测绘画台的坞：目录白名单（必须 `media/`）、类型白名单、
 // 同图同 hash（重复上传不涨文件数）、读不到 / 越界都报 400 而不是 500。
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -73,5 +73,77 @@ describe('参考图资产路由', () => {
   it('读 media/ 外的路径被拒（不能当任意文件读的口子）', async () => {
     const res = await fetch(`${base}/asset?path=${encodeURIComponent('project.json')}`, { headers: { 'x-project-root': work } });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('音频资产与工程文件树', () => {
+  const postAudio = (bytes: Buffer, name: string, type = 'audio/wav'): Promise<Response> =>
+    fetch(`${base}/asset?dir=media%2Faudio&name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { 'content-type': type, 'x-project-root': work },
+      body: new Uint8Array(bytes),
+    });
+
+  it('上传音频保留可读文件名；同名不同内容加 hash 后缀', async () => {
+    const first = await postAudio(Buffer.from('RIFF-aaa'), '许文乐 配音.wav');
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as { path: string };
+    expect(firstBody.path).toBe('media/audio/许文乐 配音.wav');
+    expect(existsSync(path.join(work, firstBody.path))).toBe(true);
+
+    const same = await postAudio(Buffer.from('RIFF-aaa'), '许文乐 配音.wav');
+    expect(((await same.json()) as { path: string }).path).toBe(firstBody.path);
+
+    const other = await postAudio(Buffer.from('RIFF-bbb'), '许文乐 配音.wav');
+    const otherPath = ((await other.json()) as { path: string }).path;
+    expect(otherPath).toMatch(/^media\/audio\/许文乐 配音-[0-9a-f]{6}\.wav$/);
+  });
+
+  it('音频只能传到 media/audio 下；非法类型拒绝', async () => {
+    const wrongDir = await fetch(`${base}/asset?dir=${encodeURIComponent('media/ref')}&name=a.wav`, {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav', 'x-project-root': work },
+      body: new Uint8Array(Buffer.from('RIFF-x')),
+    });
+    expect(wrongDir.status).toBe(400);
+    expect((await postAudio(Buffer.from('hello'), 'a.txt', 'text/plain')).status).toBe(400);
+  });
+
+  it('允许读取工程内任意音频路径（含 audio-samples/），但其它文件仍被拒', async () => {
+    mkdirSync(path.join(work, 'audio-samples'), { recursive: true });
+    writeFileSync(path.join(work, 'audio-samples', 'demo.wav'), Buffer.from('RIFF-demo'));
+    const res = await fetch(`${base}/asset?path=${encodeURIComponent('audio-samples/demo.wav')}`, {
+      headers: { 'x-project-root': work },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('audio/wav');
+    expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from('RIFF-demo'))).toBe(true);
+    const json = await fetch(`${base}/asset?path=${encodeURIComponent('clips/intro.json')}`, {
+      headers: { 'x-project-root': work },
+    });
+    expect(json.status).toBe(400);
+  });
+
+  it('GET /fs/tree 只列音频文件及祖先目录，不列非音频与跳过目录', async () => {
+    mkdirSync(path.join(work, 'clips'), { recursive: true });
+    writeFileSync(path.join(work, 'clips', 'a.json'), '{}');
+    mkdirSync(path.join(work, 'node_modules', 'pkg'), { recursive: true });
+    writeFileSync(path.join(work, 'node_modules', 'pkg', 'x.wav'), 'x');
+    const res = await fetch(`${base}/fs/tree`, { headers: { 'x-project-root': work } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      entries: { name: string; path: string; type: string; children?: unknown[] }[];
+    };
+    expect(body.ok).toBe(true);
+    const topNames = body.entries.map((entry) => entry.name);
+    expect(topNames).toContain('media');
+    expect(topNames).toContain('audio-samples');
+    expect(topNames).not.toContain('clips');
+    expect(topNames).not.toContain('node_modules');
+    const samples = body.entries.find((entry) => entry.name === 'audio-samples') as {
+      children?: { path: string; type: string }[];
+    };
+    expect(samples.children?.some((node) => node.path === 'audio-samples/demo.wav' && node.type === 'file')).toBe(true);
   });
 });

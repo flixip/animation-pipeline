@@ -12,6 +12,8 @@ import { clamp } from './clip-scale.ts';
 import { TRANSITION_LABEL } from './clip-transition.ts';
 import { BeatLane } from '../components/clip/BeatLane.tsx';
 import type { BeatLaneBlock } from '../components/clip/BeatLane.tsx';
+import { GlobalAudioLane, MAIN_AUDIO_ROW_H } from '../components/clip/GlobalAudioLane.tsx';
+import { mainAudioEnd } from './audio-read.ts';
 
 /** 主轴时间轨的上次视图（缩放 + 横向滚动位置）；提到 ClipShell 持有，切片段内轴 / 总览后回来原样恢复。 */
 export interface GlobalTimelineViewState {
@@ -33,6 +35,9 @@ export interface GlobalTimelineProps {
   readonly onSeekFilm: (filmT: number) => void;
   readonly onPreviewProject: (next: Project | null) => void;
   readonly onCommitProject: (next: Project, note: string) => Promise<string>;
+  /** 主轨音频选中 id；null = 没选中音频。 */
+  readonly selectedAudioId?: string | null;
+  readonly onSelectAudio?: (id: string | null) => void;
   /** 不传则本组件自己记一份；ClipMainAxis 传入 ClipShell 的持久 ref。 */
   readonly viewRef?: MutableRefObject<GlobalTimelineViewState>;
 }
@@ -76,6 +81,8 @@ export function GlobalTimeline({
   onSeekFilm,
   onPreviewProject,
   onCommitProject,
+  selectedAudioId = null,
+  onSelectAudio,
   viewRef,
 }: GlobalTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -91,6 +98,8 @@ export function GlobalTimeline({
   const skipAutoScrollRef = useRef(savedView.pps !== null);
 
   const { spans: segments, total } = useMemo(() => clipSpansOf(project, meta), [project, meta]);
+  /** 主轨音频可能超出最后一段 clip：视图总宽按两者较大值算，保证音频块可见。 */
+  const viewTotal = useMemo(() => Math.max(total, mainAudioEnd(project)), [project, total]);
 
   const blocks = useMemo<BeatLaneBlock[]>(
     () =>
@@ -129,9 +138,9 @@ export function GlobalTimeline({
 
   const usableW = Math.max(60, viewportW - PAD_X * 2);
   const fitPps = useMemo(() => {
-    if (!(total > 0) || !(usableW > 0)) return 8;
-    return clamp(usableW / total, MIN_PPS, MAX_PPS);
-  }, [total, usableW]);
+    if (!(viewTotal > 0) || !(usableW > 0)) return 8;
+    return clamp(usableW / viewTotal, MIN_PPS, MAX_PPS);
+  }, [viewTotal, usableW]);
   const minPps = Math.min(fitPps, MIN_PPS);
 
   useEffect(() => {
@@ -142,8 +151,8 @@ export function GlobalTimeline({
   ppsRef.current = pps;
   const fitRef = useRef(fitPps);
   fitRef.current = fitPps;
-  const totalRef = useRef(total);
-  totalRef.current = total;
+  const viewTotalRef = useRef(viewTotal);
+  viewTotalRef.current = viewTotal;
   const filmTRef = useRef(filmT);
   filmTRef.current = filmT;
 
@@ -156,17 +165,18 @@ export function GlobalTimeline({
     setAutoFit(false);
     const el = scrollRef.current;
     const inner = innerRef.current;
-    if (el !== null && inner !== null && totalRef.current > 0) {
+    const extent = viewTotalRef.current;
+    if (el !== null && inner !== null && extent > 0) {
       let anchorX = anchorClientX;
       let anchorTime: number;
       if (anchorX !== undefined) {
-        anchorTime = clamp((anchorX - inner.getBoundingClientRect().left) / current, 0, totalRef.current);
+        anchorTime = clamp((anchorX - inner.getBoundingClientRect().left) / current, 0, extent);
       } else {
         const rect = el.getBoundingClientRect();
         const px = filmTRef.current * current;
         const inView = px >= el.scrollLeft && px <= el.scrollLeft + el.clientWidth;
         anchorX = rect.left + PAD_X + (inView ? px - el.scrollLeft : el.clientWidth / 2);
-        anchorTime = inView ? filmTRef.current : clamp((el.scrollLeft + el.clientWidth / 2) / current, 0, totalRef.current);
+        anchorTime = inView ? filmTRef.current : clamp((el.scrollLeft + el.clientWidth / 2) / current, 0, extent);
       }
       const oldLeft = inner.getBoundingClientRect().left;
       const nextLeft = Math.max(0, el.scrollLeft + (oldLeft - (anchorX - PAD_X - anchorTime * clamped)));
@@ -312,7 +322,7 @@ export function GlobalTimeline({
     <div className="clip-gtl" data-testid="clip-global-timeline">
       <div className="clip-tl-bar clip-gtl-bar">
         <span className="clip-tl-hint">
-          全局时间轨 · 点 / 拖刻度定位 · 双击刻度空白加拍点 · 单击片段选中 / 双击进入
+          全局时间轨 · 点 / 拖刻度定位 · 双击刻度空白加拍点 · 单击片段选中 / 双击进入 · 下方音频轨可选中 / 拖动
         </span>
         {hint !== null ? (
           <span className="clip-tl-hint warn clip-gtl-hint" role="alert">
@@ -365,6 +375,9 @@ export function GlobalTimeline({
             <div className="clip-gtl-lbl clip-gtl-lbl-clip" style={{ height: CLIP_ROW_H }}>
               片段
             </div>
+            <div className="clip-gtl-lbl clip-gtl-lbl-audio" style={{ height: MAIN_AUDIO_ROW_H }}>
+              音频
+            </div>
           </div>
           <div
             className="clip-gtl-scroll"
@@ -375,7 +388,7 @@ export function GlobalTimeline({
               viewStateRef.current.scrollLeft = event.currentTarget.scrollLeft;
             }}
           >
-            <div className="clip-gtl-inner" ref={innerRef} style={{ width: Math.max(total * pps, 1) }}>
+            <div className="clip-gtl-inner" ref={innerRef} style={{ width: Math.max(viewTotal * pps, 1) }}>
               <div
                 className="clip-gtl-ruler"
                 data-testid="clip-gtl-ruler"
@@ -459,6 +472,14 @@ export function GlobalTimeline({
                   );
                 })}
               </div>
+              <GlobalAudioLane
+                project={project}
+                pps={pps}
+                selectedAudioId={selectedAudioId}
+                onSelectAudio={(id) => onSelectAudio?.(id)}
+                onCommitProject={onCommitProject}
+                onError={setHint}
+              />
               <div className="clip-gtl-playhead" style={{ left: playX }} aria-hidden="true">
                 <span className="clip-gtl-knob" />
               </div>

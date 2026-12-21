@@ -99,7 +99,7 @@ async function main(argv = process.argv) {
   await mkdir(path.dirname(outFile), { recursive: true });
   await writeFile(outFile, compiled.html, 'utf8');
   console.log(
-    `[export-html] ${compiled.player} → ${outFile}（${(compiled.bytes / 1024).toFixed(1)} KB，内联图片 ${compiled.assetCount} 张）`,
+    `[export-html] ${compiled.player} → ${outFile}（${(compiled.bytes / 1024).toFixed(1)} KB，内联资产 ${compiled.assetCount} 个）`,
   );
 }
 

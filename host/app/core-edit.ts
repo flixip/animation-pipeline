@@ -16,6 +16,7 @@ import type {
   TrackKey,
 } from '../../contract/schema/clip-core.ts';
 import { CoreCardSchema, CoreTextSchema } from '../../contract/schema/clip-core.ts';
+import { clipAudioOverflow } from '../../contract/schema/audio.ts';
 import type { CameraPose } from '../../runtime/camera.ts';
 import { cameraKeyTimes } from '../../runtime/camera.ts';
 import { coreKeyTimes, coreMaxKeyTime } from '../../contract/core-motion.ts';
@@ -512,19 +513,13 @@ export function patchClipDuration(input: ClipCore, duration: number): ClipCore {
   if (!(next > 0)) throw new CoreEditError(`片段时长必须大于 0（${next}）`);
   for (const instance of input.instances) {
     const end = round4(instance.existence.at + instance.existence.dur);
-    if (end > next + 1e-9) {
-      throw new CoreEditError(
-        `片段时长 ${next}s 会让实例 "${instance.id}"（活到 ${end}s）越界：先缩短或挪走它，再缩片段`,
-      );
-    }
+    if (end > next + 1e-9) throw new CoreEditError(`片段时长 ${next}s 会让实例 "${instance.id}"（活到 ${end}s）越界：先缩短或挪走它，再缩片段`);
   }
+  const audioOver = clipAudioOverflow(next, input.audio);
+  if (audioOver !== null) throw new CoreEditError(`片段时长 ${next}s 会让子轨音频 "${audioOver.id}"（到 ${round4(audioOver.end)}s）越界：先缩短或挪走它，再缩片段`);
   const lastCam = cameraKeyTimes(input).at(-1);
-  if (lastCam !== undefined && lastCam > next + 1e-9) {
-    throw new CoreEditError(`片段时长 ${next}s 会把镜头关键帧 t=${lastCam}s 挤出片段：先删掉或前移它，再缩片段`);
-  }
-  if (input.exit.kind === 'fade' && input.exit.dur > next + 1e-9) {
-    throw new CoreEditError(`片段时长 ${next}s 比出口渐出 ${input.exit.dur}s 还短：先缩短出口渐出`);
-  }
+  if (lastCam !== undefined && lastCam > next + 1e-9) throw new CoreEditError(`片段时长 ${next}s 会把镜头关键帧 t=${lastCam}s 挤出片段：先删掉或前移它，再缩片段`);
+  if (input.exit.kind === 'fade' && input.exit.dur > next + 1e-9) throw new CoreEditError(`片段时长 ${next}s 比出口渐出 ${input.exit.dur}s 还短：先缩短出口渐出`);
   return { ...input, duration: next };
 }
 

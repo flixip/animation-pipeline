@@ -1,22 +1,25 @@
 // 剪辑区选中目标与右栏面板路由的纯判断：不碰 React / DOM，顺序与旧 JSX 条件保持一致。
 import type { ClipCore } from '../../contract/schema/clip-core.ts';
 
-export type RightPanelKind = 'closed' | 'panel' | 'camera' | 'inspector';
+export type RightPanelKind = 'closed' | 'panel' | 'camera' | 'audio' | 'inspector';
 
 export interface RightPanelInput {
   readonly rightOpen: boolean;
   readonly hasClip: boolean;
   readonly cameraSelected: boolean;
   readonly hasSelected: boolean;
+  /** 当前选中的音频块存在（主轨 / 子轨均可，主轨在无片段加载时也要能显示属性坞）。 */
+  readonly hasAudio?: boolean;
 }
 
 /**
- * 右栏显示哪一个面板（条件顺序与旧 JSX 完全一致）：
- * 关闭 → 无面板；无片段 / 未选实例且未选镜头 → ClipPanel；选了镜头 → CameraInspector；否则 ClipInspector。
+ * 右栏显示哪一个面板（互斥优先级：关闭 > 镜头 > 音频 > 面板 > 实例属性）。
+ * 音频选中优先于 hasClip，保证主轴选主轨音频时右栏仍是音频属性坞。
  */
 export function rightPanelOf(input: RightPanelInput): RightPanelKind {
-  const { rightOpen, hasClip, cameraSelected, hasSelected } = input;
+  const { rightOpen, hasClip, cameraSelected, hasSelected, hasAudio = false } = input;
   if (!rightOpen) return 'closed';
+  if (hasAudio) return 'audio';
   if (!hasClip || (!cameraSelected && !hasSelected)) return 'panel';
   if (cameraSelected) return 'camera';
   return 'inspector';

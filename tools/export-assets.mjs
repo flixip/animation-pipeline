@@ -16,6 +16,18 @@ const MIME_BY_EXT = {
   '.gif': 'image/gif',
 };
 
+const AUDIO_MIME_BY_EXT = {
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.webm': 'audio/webm',
+};
+
 const readJson = (root, rel) => {
   const abs = safeAssetPath(root, rel, '文档');
   if (!existsSync(abs)) throw new Error(`成片编译失败：${rel} 不存在`);
@@ -136,7 +148,32 @@ function dataUrlOf(root, rel, from, required) {
   return `data:${mime};base64,${readFileSync(abs).toString('base64')}`;
 }
 
-function collectAssets(root, prototypes, clips) {
+/** 成片里所有非空音频引用：主轨 project.mainAudio + 各段子轨 clip.audio。空占位（src:''）跳过。 */
+function audioSources(project, clips) {
+  const out = [];
+  for (const block of project.mainAudio ?? []) {
+    if (block.src !== '') out.push({ src: block.src, from: `主轨音频 "${block.id}"` });
+  }
+  for (const clip of clips) {
+    for (const block of clip.audio ?? []) {
+      if (block.src !== '') out.push({ src: block.src, from: `片段 "${clip.id}" 子轨音频 "${block.id}"` });
+    }
+  }
+  return out;
+}
+
+function audioDataUrlOf(root, rel, from) {
+  const abs = safeAssetPath(root, rel, '音频');
+  if (!existsSync(abs)) throw new Error(`成片编译失败：找不到${from}（${rel}）`);
+  const ext = path.extname(abs).toLowerCase();
+  const mime = AUDIO_MIME_BY_EXT[ext];
+  if (mime === undefined) {
+    throw new Error(`成片编译失败：${from}（${rel}）不是支持的音频格式`);
+  }
+  return `data:${mime};base64,${readFileSync(abs).toString('base64')}`;
+}
+
+function collectAssets(root, prototypes, clips, project) {
   const assets = {};
   const required = requiredAssets(prototypes);
   for (const item of required) {
@@ -147,6 +184,9 @@ function collectAssets(root, prototypes, clips) {
     if (assets[src] !== undefined) continue;
     const dataUrl = dataUrlOf(root, src, ' spec 资产', false);
     if (dataUrl !== null) assets[src] = dataUrl;
+  }
+  for (const item of audioSources(project, clips)) {
+    assets[item.src] = audioDataUrlOf(root, item.src, item.from);
   }
   return assets;
 }
@@ -160,7 +200,7 @@ export function readFilmForExport(rootDir) {
   if (clips.length === 0) throw new Error('成片编译失败：工程里没有 clip');
   const prototypes = loadPrototypes(root, project);
   const codes = collectCodeSources(root, prototypes);
-  const assets = collectAssets(root, prototypes, clips);
+  const assets = collectAssets(root, prototypes, clips, project);
   const plans = filmPptPlans(clips, project);
   return { root, project, clips, prototypes, codes, assets, plans };
 }

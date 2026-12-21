@@ -47,6 +47,9 @@ export interface ClipMainAxisProps {
   readonly onSeekFilm?: (filmT: number) => void;
   readonly onPreviewProject?: (next: Project | null) => void;
   readonly onCommitProject?: (next: Project, note: string) => Promise<string>;
+  /** 主轨音频选中 id 与选择回调（时间轨音频行用）。 */
+  readonly selectedAudioId?: string | null;
+  readonly onSelectAudio?: (id: string | null) => void;
   /** 时间轨上次的缩放 / 横向滚动位置（由 ClipShell 持有，切片段内轴或总览回来恢复）。 */
   readonly timelineViewRef?: MutableRefObject<GlobalTimelineViewState>;
 }
@@ -84,6 +87,8 @@ export function ClipMainAxis({
   onSeekFilm,
   onPreviewProject,
   onCommitProject,
+  selectedAudioId = null,
+  onSelectAudio,
   timelineViewRef,
 }: ClipMainAxisProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -262,6 +267,8 @@ export function ClipMainAxis({
           onSeekFilm={onSeekFilm}
           onPreviewProject={onPreviewProject}
           onCommitProject={onCommitProject}
+          selectedAudioId={selectedAudioId}
+          onSelectAudio={onSelectAudio}
           viewRef={timelineViewRef}
         />
       ) : (

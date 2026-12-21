@@ -11,6 +11,7 @@ export async function matchAssetRoute(req, url, { res, root }) {
       dir: url.searchParams.get('dir') ?? 'media/ref',
       bytes,
       type: req.headers['content-type'] ?? '',
+      name: url.searchParams.get('name') ?? '',
     });
     send(res, 200, { ok: true, path: saved.path, url: saved.path });
     return true;
