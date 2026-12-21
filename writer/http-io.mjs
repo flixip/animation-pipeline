@@ -5,25 +5,28 @@ import { WriteError } from './write.mjs';
 
 export const MAX_BODY = 8 * 1024 * 1024;
 
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'content-type, x-project-root, range',
+  'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+};
+
 export function send(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'content-type, x-project-root',
-    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+    ...CORS_HEADERS,
   });
   res.end(body);
 }
 
-export function sendBytes(res, status, bytes, type) {
+export function sendBytes(res, status, bytes, type, extraHeaders = {}) {
   res.writeHead(status, {
     'content-type': type,
     'content-length': bytes.length,
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'content-type, x-project-root',
-    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+    ...CORS_HEADERS,
+    ...extraHeaders,
   });
   res.end(bytes);
 }

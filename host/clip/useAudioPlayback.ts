@@ -8,6 +8,11 @@ import { voicesAtClip, voicesAtFilm } from '../../runtime/audio.ts';
 import type { AudioVoice } from '../../runtime/audio.ts';
 import { audioAssetUrl } from './audio-meta.ts';
 
+const RESYNC_DRIFT = 0.35;
+const SEEK_COOLDOWN_MS = 250;
+/** 记录每个元素最近一次纠偏定位的时刻：seek 期间 / 刚定位完不要逐帧重复设 currentTime。 */
+const seekedAt = new WeakMap<HTMLAudioElement, number>();
+
 export interface AudioPlaybackOptions {
   readonly axis: 'main' | 'clip';
   readonly clip: ClipCore | null;
@@ -27,18 +32,22 @@ function releaseElement(el: HTMLAudioElement): void {
 }
 
 function applyVoice(el: HTMLAudioElement, voice: AudioVoice, playing: boolean): void {
-  el.volume = Math.min(1, Math.max(0, voice.volume));
-  el.muted = voice.muted;
+  const volume = Math.min(1, Math.max(0, voice.volume));
+  if (el.volume !== volume) el.volume = volume;
+  if (el.muted !== voice.muted) el.muted = voice.muted;
   if (!playing) {
     if (!el.paused) el.pause();
     return;
   }
-  if (el.readyState >= 1) {
-    if (el.paused || Math.abs(el.currentTime - voice.sourceTime) > 0.35) {
+  if (el.readyState >= 1 && !el.seeking) {
+    const drift = Math.abs(el.currentTime - voice.sourceTime);
+    const sinceSeek = performance.now() - (seekedAt.get(el) ?? -Infinity);
+    if (drift > RESYNC_DRIFT && sinceSeek > SEEK_COOLDOWN_MS) {
       try {
-        el.currentTime = voice.sourceTime;
+        el.currentTime = Math.max(0, voice.sourceTime);
+        seekedAt.set(el, performance.now());
       } catch {
-        // 元数据未就绪时忽略，下一帧再对时。
+        // 元数据未就绪时忽略，稍后再对时。
       }
     }
   }
@@ -73,6 +82,7 @@ export function useAudioPlayback(options: AudioPlaybackOptions): void {
         el.dataset.src = url;
         el.src = url;
         el.load();
+        seekedAt.delete(el);
       }
       applyVoice(el, voice, active);
     }

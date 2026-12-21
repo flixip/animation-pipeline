@@ -124,6 +124,37 @@ describe('音频资产与工程文件树', () => {
     expect(json.status).toBe(400);
   });
 
+  it('音频 GET 支持单段 Range（<audio> 拖动/定位依赖 206）', async () => {
+    const saved = (await (await postAudio(Buffer.from('0123456789'), 'range.wav')).json()) as { path: string };
+    const url = `${base}/asset?path=${encodeURIComponent(saved.path)}`;
+    const headers = { 'x-project-root': work };
+    const full = await fetch(url, { headers });
+    expect(full.status).toBe(200);
+    expect(full.headers.get('accept-ranges')).toBe('bytes');
+    expect(Buffer.from(await full.arrayBuffer()).toString()).toBe('0123456789');
+
+    const mid = await fetch(url, { headers: { ...headers, range: 'bytes=2-5' } });
+    expect(mid.status).toBe(206);
+    expect(mid.headers.get('accept-ranges')).toBe('bytes');
+    expect(mid.headers.get('content-range')).toBe('bytes 2-5/10');
+    expect(mid.headers.get('content-length')).toBe('4');
+    expect(Buffer.from(await mid.arrayBuffer()).toString()).toBe('2345');
+
+    const tail = await fetch(url, { headers: { ...headers, range: 'bytes=6-' } });
+    expect(tail.status).toBe(206);
+    expect(tail.headers.get('content-range')).toBe('bytes 6-9/10');
+    expect(Buffer.from(await tail.arrayBuffer()).toString()).toBe('6789');
+
+    const suffix = await fetch(url, { headers: { ...headers, range: 'bytes=-3' } });
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers.get('content-range')).toBe('bytes 7-9/10');
+    expect(Buffer.from(await suffix.arrayBuffer()).toString()).toBe('789');
+
+    const bad = await fetch(url, { headers: { ...headers, range: 'bytes=20-30' } });
+    expect(bad.status).toBe(416);
+    expect(bad.headers.get('content-range')).toBe('bytes */10');
+  });
+
   it('GET /fs/tree 只列音频文件及祖先目录，不列非音频与跳过目录', async () => {
     mkdirSync(path.join(work, 'clips'), { recursive: true });
     writeFileSync(path.join(work, 'clips', 'a.json'), '{}');
