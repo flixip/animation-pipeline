@@ -9,7 +9,7 @@ import { coreKeyTimes } from '../../contract/core-motion.ts';
 
 export const clamp = (value: number, lo: number, hi: number): number => Math.min(Math.max(value, lo), hi);
 
-export const TICK_CANDIDATES = [0.1, 0.25, 0.5, 1, 2, 5, 10] as const;
+export const TICK_CANDIDATES = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600] as const;
 
 /** 刻度间隔：保证相邻标签至少 56px，太挤就退到更大的步长。 */
 export function tickStepFor(pps: number): number {

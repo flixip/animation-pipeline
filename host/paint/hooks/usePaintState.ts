@@ -31,6 +31,7 @@ import { usePaintIk } from './usePaintIk.ts';
 import { usePaintBind } from './usePaintBind.ts';
 import { makeEditToolsPack, usePaintEditTools } from './use-paint-edit-tools.ts';
 import { usePaintMode } from './usePaintMode.ts';
+import { usePaintCode } from '../code/usePaintCode.ts';
 import { paintPolicyFor } from '../ops/paint-policy-input.ts';
 import { paintActions } from '../ops/paint-mutations.ts';
 import { withPendingActions } from '../ops/paint-pending.ts';
@@ -79,8 +80,7 @@ export function usePaintState() {
   const dockW = useDockWidth();
   const sharedViewRef = useRef<CanvasViewSnapshot | null>(null);
   const refsRef = useRef<PaintRefHandle | null>(null);
-  /** 超级选择（实例压暗成底图，穿透取最底层）：对象态拾取模式，不写盘。 */
-  const [superPick, setSuperPick] = useState(false);
+  const [superPick, setSuperPick] = useState(false); // 超级选择（实例压暗成底图，穿透取最底层）：对象态拾取模式，不写盘
   const [fieldOn, setFieldOn] = useState(false);
   const [fieldR, setFieldR] = useState(14);
   /** M3-01 视角锚定：换 key 就让画布 fit 到这个盒（层包围盒）。 */
@@ -142,6 +142,7 @@ export function usePaintState() {
   // 圆角实时会话（draw `filletState`）：按素材/部件存基准快照；换素材 / 提交 / 取消时清掉。
   const filletSessions = useRef<FilletSessions>(new Map()).current;
   const scene = shownSceneOf(draft, pendingScene, preview, bone);
+  const code = usePaintCode(scene.found?.proto.engine === 'code' ? scene.found.proto : null, state.root, state.scene?.project.fps ?? 30);
   // kind 为空时画布已按「第一份素材」认到 current：把状态回填到同一口径，面板别再说「未选素材」。
   useEffect(() => {
     if (kind === null && scene.current !== null) setKind(scene.current);
@@ -212,7 +213,7 @@ export function usePaintState() {
   const focusLayer = (layerId: string): void => focusLayerOf(scene, pose, setFocus, layerId);
   // 换素材时回默认显示，别让上一份素材藏起来的骨架把新素材也藏了；圆角会话也跟着清（别拿旧基准去还原新素材）。
   useEffect(() => { setBonesVisible(true); filletSessions.clear(); }, [scene.current, filletSessions]);
-  return { state, kind, setKind, view, setView, open, setOpen, toggleTree, sideW, dockW, bonesVisible, toggleBones, bone, setBone, part, setPart, pickParts, pickPartsRaw, removePart, removeBone, clearSelection, selParts, selBones, layer, setLayer, point, setPoint, point2, setPoint2, selPoints, pickPoints, editSub, setEditSub, edges, setEdges, faces, setFaces, split, brush, addMode, setAddMode, superPick, setSuperPick, createNote, setCreateNote, mode, setMode, skeleton, edit, skeletonTab, setSkeletonTab, pose, setPose, resetPose, ik, ikOn, setIkChain, clearIk, toggleIk, createTool, createOpen, toggleCreate, chooseCreateTool, exitCreate, finishCreate, createOpts, setCreateOpt, ...display, bones: actionBones, protoCreate, newProto, scene, actions, policy, weight, bindPick: bind.on !== null, bindPickMode: bind.on, toggleBind: bind.toggle, toggleRelBind: bind.toggleRel, bindCancel: bind.cancel, onBindBone: bind.pickBone, onBindPart: bind.pickPart, draftDirty: mode === 'edit' && draft.dirty, draftHeld: draft.heldDirty, draftStatus: mode === 'edit' ? draft.status : undefined, commitDraft: () => { filletSessions.clear(); draft.commit(); }, cancelDraft: () => { filletSessions.clear(); draft.cancel(); }, filletSessions, undo: history.undo, undoStatus: history.status ?? undo.status, undoBusy: undo.busy, fieldOn, fieldR, setFieldOn, setFieldR, focus, focusLayer, nudge, liveEdit: objectLiveEditOf(pendingScene.current, draft.proto !== null && draft.dirty ? draft.proto : pendingScene.found?.proto, preview, actions), pull, togglePull, pullPart, pullMsg, redo: history.redo, canUndo: history.canUndo, canRedo: history.canRedo, refs, viewRef: sharedViewRef, refReady: refs.ready, partTexture: partTextureOfId, extractPartTexture, clearPartTexture, log, duplicateProto, renameProto, deleteProto, beginPose, pending, commitPending, cancelPending, beginPending, boneChain, addRoot: () => { void boneChain.addRoot().then((ok) => { if (ok) { filletSessions.clear(); draft.reset(); } }); } };
+  return { state, code, kind, setKind, view, setView, open, setOpen, toggleTree, sideW, dockW, bonesVisible, toggleBones, bone, setBone, part, setPart, pickParts, pickPartsRaw, removePart, removeBone, clearSelection, selParts, selBones, layer, setLayer, point, setPoint, point2, setPoint2, selPoints, pickPoints, editSub, setEditSub, edges, setEdges, faces, setFaces, split, brush, addMode, setAddMode, superPick, setSuperPick, createNote, setCreateNote, mode, setMode, skeleton, edit, skeletonTab, setSkeletonTab, pose, setPose, resetPose, ik, ikOn, setIkChain, clearIk, toggleIk, createTool, createOpen, toggleCreate, chooseCreateTool, exitCreate, finishCreate, createOpts, setCreateOpt, ...display, bones: actionBones, protoCreate, newProto, scene, actions, policy, weight, bindPick: bind.on !== null, bindPickMode: bind.on, toggleBind: bind.toggle, toggleRelBind: bind.toggleRel, bindCancel: bind.cancel, onBindBone: bind.pickBone, onBindPart: bind.pickPart, draftDirty: mode === 'edit' && draft.dirty, draftHeld: draft.heldDirty, draftStatus: mode === 'edit' ? draft.status : undefined, commitDraft: () => { filletSessions.clear(); draft.commit(); }, cancelDraft: () => { filletSessions.clear(); draft.cancel(); }, filletSessions, undo: history.undo, undoStatus: history.status ?? undo.status, undoBusy: undo.busy, fieldOn, fieldR, setFieldOn, setFieldR, focus, focusLayer, nudge, liveEdit: objectLiveEditOf(pendingScene.current, draft.proto !== null && draft.dirty ? draft.proto : pendingScene.found?.proto, preview, actions), pull, togglePull, pullPart, pullMsg, redo: history.redo, canUndo: history.canUndo, canRedo: history.canRedo, refs, viewRef: sharedViewRef, refReady: refs.ready, partTexture: partTextureOfId, extractPartTexture, clearPartTexture, log, duplicateProto, renameProto, deleteProto, beginPose, pending, commitPending, cancelPending, beginPending, boneChain, addRoot: () => { void boneChain.addRoot().then((ok) => { if (ok) { filletSessions.clear(); draft.reset(); } }); } };
 }
 
 /** 台面状态这一包的形状（`paint-stage-props` 等纯拼装文件用它当参数类型）。 */

@@ -4,8 +4,12 @@
 // 关键帧时间 t 是相对存在起点的局部秒数，范围 [0, existence.dur]；整体挪存在块时关键帧原样跟着走。
 import { z } from 'zod';
 import { clipAudioIssues, CoreAudioBlockSchema } from './audio.ts';
+import { CoreActionBlockSchema } from './clip-action-block.ts';
+import { CoreFrameLockSchema, frameLockIssues } from './clip-frame-lock.ts';
+import { CoreCardSchema, CoreTextSchema } from './clip-card-text.ts';
 import { DurationSchema, IdSchema, InstanceIdSchema, SecsSchema } from './primitives.ts';
-
+export { CoreCardSchema, CoreTextSchema };
+export type { CoreCard, CoreText } from './clip-card-text.ts';
 /** 相邻两个关键帧之间的过渡：线性 / 缓入缓出 / 定格式保持。`ease` 写在段起点那一帧上。 */
 export const CoreEaseSchema = z.enum(['linear', 'inOut', 'hold']);
 export type CoreEase = z.infer<typeof CoreEaseSchema>;
@@ -142,76 +146,26 @@ export type CoreMotion = z.infer<typeof CoreMotionSchema>;
 export const CorePoseSchema = z.record(z.string().min(1, '骨 id 不能为空'), z.number().finite());
 export type CorePose = z.infer<typeof CorePoseSchema>;
 
-/**
- * 剪辑区固有文字框（不是 prototype / 绘画台素材）：
- *   - 宽度限制换行；高度只是下限（minHeight），实际框高 = max(minHeight, 排版内容高)，自动包住文字；
- *   - 文字永不裁剪；字号是排版量，不随框宽高变化；
- *   - 对齐方式决定内容在框内的位置（内容少于框高时可见空余；方便以后给框加背景 / 描边）。
- */
-export const CoreTextSchema = z
-  .object({
-    content: z.string(),
-    fontSize: z.number().finite().positive('fontSize 必须大于 0').max(2000),
-    color: z.string().min(1, '文字颜色不能为空'),
-    weight: z.enum(['normal', 'bold']),
-    lineHeight: z.number().finite().min(0.5).max(4),
-    align: z.enum(['left', 'center', 'right']),
-    vertical: z.enum(['top', 'middle', 'bottom']),
-    width: z.number().finite().positive('文字框宽度必须大于 0').max(20000),
-    minHeight: z.number().finite().nonnegative('文字框高度不能为负').max(20000),
-    /** 字体预设（缺省 sans）；映射到 runtime/text-box.ts 的字体栈。 */
-    fontFamily: z.enum(['sans', 'serif', 'kai', 'mono', 'latin']).optional(),
-    /** true = content 按 LaTeX 子集公式排版（分数/上下标/根号/常用符号）；缺省 false 普通文字。 */
-    formula: z.boolean().optional(),
-    /** true = 字幕：固定在输出画幅底部安全区（屏幕 HUD，不吃镜头/placement/motion）；视频保留、PPT 剔除。 */
-    subtitle: z.boolean().optional(),
-  })
-  .strict();
-export type CoreText = z.infer<typeof CoreTextSchema>;
-
-/**
- * 剪辑区固有卡片（不是 prototype / 绘画台素材）：讲解视频里随手用的矩形载体。
- *   - width / height 是卡片在实例局部坐标里的真实宽高（独立拉伸，不强制等比）；
- *   - radius 圆角（渲染时夹到 min(w,h)/2）；fill 填充色；borderWidth + borderColor 是描边；
- *   - fillOpacity 填充不透明度 0..1（缺省 1）：连续透明度，0 = 只留边线；可配虚线边线做重点标识框；
- *   - fillTransparent 是旧版布尔字段（缺省 false），仅用于兼容旧工程；存在 fillOpacity 时以 fillOpacity 为准；
- *   - borderStyle 缺省 solid；dashed = 虚线边线（虚线节距由渲染层按描边宽换算）；
- *   - 平移 / 旋转 / 等比缩放仍走实例 placement / motion，卡片只描述自身几何与外观。
- */
-export const CoreCardSchema = z
-  .object({
-    width: z.number().finite().positive('卡片宽度必须大于 0').max(20000),
-    height: z.number().finite().positive('卡片高度必须大于 0').max(20000),
-    radius: z.number().finite().nonnegative('圆角不能为负').max(10000),
-    fill: z.string().min(1, '填充色不能为空'),
-    /** 填充不透明度 0..1；缺省 1 = 实心，0 = 只留边线，中间值做半透明/连续淡出淡入。 */
-    fillOpacity: z.number().finite().min(0, '填充不透明度需在 0..1').max(1, '填充不透明度需在 0..1').optional(),
-    /** @deprecated 旧版布尔透明开关；新写入用 fillOpacity，仅保留读取旧工程兼容。 */
-    fillTransparent: z.boolean().optional(),
-    borderWidth: z.number().finite().nonnegative('描边宽度不能为负').max(2000),
-    borderColor: z.string().min(1, '描边颜色不能为空'),
-    /** 缺省 solid = 实线描边；dashed = 虚线描边。 */
-    borderStyle: z.enum(['solid', 'dashed']).optional(),
-  })
-  .strict();
-export type CoreCard = z.infer<typeof CoreCardSchema>;
-
 /** 程序化素材（engine:'code'）的实例级参数：键由素材声明的 spec 决定，值是纯数据；缺省键回落到素材默认值。 */
 export const CoreSpecSchema = z.record(z.string(), z.unknown());
 export type CoreSpec = z.infer<typeof CoreSpecSchema>;
+const CorePropsSchema = z.record(z.string().min(1, '属性 id 不能为空'), z.number().finite()); // 连续属性基础值
 
-/** 一个实例：身份 + 出生基础布局（placement）+ 静态骨姿态（pose）+ 存在区间 + 关键帧轨道。没有独立的“动作块”列表。 */
+/** 一个实例：身份 + 出生基础布局（placement）+ 静态骨姿态（pose）+ 存在区间 + 关键帧轨道 / 动作块。 */
 export const ClipInstanceSchema = z
   .object({
     id: InstanceIdSchema,
-    /** 普通实例绑定的原型 kind；固有实例（文字框 / 卡片）不绑原型，写空串 '' 并在 text / card 里带自身数据。 */
+    /** 绑定的原型 kind；固有实例写空串 '' 并在 text / card 里带自身数据（与 proto 互斥）。 */
     proto: z.string(),
-    /** 固有文字框数据（仅原生文字框实例有；与 proto、card 互斥）。 */
     text: CoreTextSchema.optional(),
-    /** 固有卡片数据（仅原生卡片实例有；与 proto、text 互斥）。 */
     card: CoreCardSchema.optional(),
-    /** 程序化素材实例参数（engine:'code' 用；普通 fig 实例不写）。 */
+    /** 程序化素材实例参数（engine:'code' 用）、连续属性基础值与局部秒轨道（缺省回落素材默认值）。 */
     spec: CoreSpecSchema.optional(),
+    props: CorePropsSchema.optional(),
+    propTracks: z.record(z.string().min(1, '属性 id 不能为空'), trackSchema).optional(),
+    actionBlocks: z.array(CoreActionBlockSchema).optional(),
+    /** 锁帧关系（成对帧间隔固定）；缺省 = 没有锁帧。 */
+    frameLocks: z.array(CoreFrameLockSchema).optional(),
     existence: CoreExistenceSchema,
     placement: CoreTransformSchema,
     /** 没有关键帧时自由摆的骨角度；缺省 = 所有骨 0°。有骨轨道时以轨道为准。 */
@@ -251,6 +205,55 @@ export const ClipInstanceSchema = z
       for (const [bone, keys] of Object.entries(instance.motion.bones)) {
         checkTrack(keys, ['motion', 'bones', bone]);
       }
+    }
+    if (instance.propTracks !== undefined) {
+      for (const [prop, keys] of Object.entries(instance.propTracks)) {
+        checkTrack(keys, ['propTracks', prop]);
+      }
+    }
+    for (const issue of frameLockIssues(instance.frameLocks, dur)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['frameLocks', issue.index, issue.field],
+        message: issue.message,
+      });
+    }
+    if (instance.actionBlocks !== undefined) {
+      const actionBlocks = instance.actionBlocks;
+      const seenBlocks = new Map<string, number>();
+      actionBlocks.forEach((block, index) => {
+        const first = seenBlocks.get(block.id);
+        if (first !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['actionBlocks', index, 'id'],
+            message: `动作块 id "${block.id}" 重复：与 actionBlocks[${first}] 相同`,
+          });
+        } else {
+          seenBlocks.set(block.id, index);
+        }
+        const blockEnd = block.at + block.dur;
+        if (blockEnd > dur + 1e-9) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['actionBlocks', index, 'dur'],
+            message: `动作块「${block.label}」到 ${blockEnd}s，超出存在时长 ${dur}s：动作块只能落在存在区间内`,
+          });
+        }
+        for (let prev = 0; prev < index; prev += 1) {
+          const other = actionBlocks[prev];
+          if (other === undefined) continue;
+          const shared = block.writes.filter((prop) => other.writes.includes(prop));
+          if (shared.length === 0) continue;
+          if (block.at < other.at + other.dur - 1e-9 && other.at < blockEnd - 1e-9) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['actionBlocks', index, 'at'],
+              message: `动作块「${block.label}」在 ${block.at}–${blockEnd}s 与「${other.label}」同时写 ${shared.join('/')}：同属性互斥，错开时间或换属性`,
+            });
+          }
+        }
+      });
     }
   });
 export type ClipInstance = z.infer<typeof ClipInstanceSchema>;

@@ -132,7 +132,7 @@ describe('程序化素材 · draw 收局部秒 + 视图变换', () => {
     });
     const { raster, ops } = recorder();
     material.draw(raster, view({ time: 1.25, scale: 0.5, rot: 90, alpha: 0.4 }));
-    expect(seen).toEqual([{ spec: { speed: 90 }, ctx: { time: 1.25 } }]);
+    expect(seen).toEqual([{ spec: { speed: 90 }, ctx: { time: 1.25, props: {} } }]);
     expect(ops.slice(0, 2)).toEqual(['save', 'translate 30,40']);
     expect(ops).toContain('rotate 1.5708');
     expect(ops).toContain('scale 0.5');
@@ -140,7 +140,7 @@ describe('程序化素材 · draw 收局部秒 + 视图变换', () => {
 
     ops.length = 0;
     material.draw(raster, view());
-    expect(seen[1]).toEqual({ spec: { speed: 90 }, ctx: { time: 0 } });
+    expect(seen[1]).toEqual({ spec: { speed: 90 }, ctx: { time: 0, props: {} } });
     expect(ops.slice(0, 2)).toEqual(['save', 'translate 30,40']);
     expect(ops.some((op) => op.startsWith('rotate'))).toBe(false);
   });

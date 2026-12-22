@@ -6,6 +6,7 @@
 // P2 再拆：props 类型 → `paint-stage-model.ts`，右键面板 → `StageOpsMenu`，面板位置与开关 → `useStageOps`。
 // 画布本体留在本文件（`PaintStageCanvas`），这里只剩"拦三种情况 + 摆位置"。
 import { PaintCanvas } from './PaintCanvas.tsx';
+import { PaintCodeStage } from '../code/PaintCodeStage.tsx';
 import { canvasViewOf } from './paint-stage-canvas-props.ts';
 import { StageOpsMenu } from './StageOpsMenu.tsx';
 import { useStageOps } from './useStageOps.ts';
@@ -47,9 +48,11 @@ export function PaintStage(props: PaintStageProps) {
     );
   }
   if (found.proto.engine !== 'fig') {
-    return (
+    return found.proto.engine === 'code' ? (
+      <PaintCodeStage proto={found.proto} code={props.code ?? null} />
+    ) : (
       <main className="stage" data-testid="paint-stage">
-        <p className="note">「{found.proto.kind}」是 code 素材：这一页只画 fig 素材。</p>
+        <p className="note">「{found.proto.kind}」是 host 素材：这一页不支持预览。</p>
       </main>
     );
   }

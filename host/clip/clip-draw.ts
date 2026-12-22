@@ -260,6 +260,7 @@ export function drawClipLayer(raster: Raster, layer: ClipLayer, ctx: ClipLayerDr
       rot: state.base.rot,
       alpha: state.alpha,
       time: state.localT,
+      props: state.props,
     });
     return;
   }

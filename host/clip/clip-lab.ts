@@ -15,6 +15,35 @@ import type { CameraPose, CameraView } from '../../runtime/camera.ts';
 import type { WorldBox } from './clip-scale.ts';
 import type { MaterialIssue } from './clip-ops.ts';
 import type { ClipSearchResult } from './clip-search.ts';
+import type { AudioPatch } from './audio-base.ts';
+
+/** 音频范围：'main' = project.mainAudio（全局秒）；'clip' = 当前 clip.audio（clip 内秒）。 */
+export type ClipLabAudioScope = 'main' | 'clip';
+
+export interface ClipLabAddAudioInput {
+  /** 缺省跟当前轴：主轴='main'，片段内轴='clip'。 */
+  readonly scope?: ClipLabAudioScope;
+  /** 自定义音频块 id；缺省按 audio / audio-2 递增。 */
+  readonly id?: string;
+  /** 起点（scope='main' 全局秒；scope='clip' clip 内秒）；缺省当前播放头。 */
+  readonly at?: number;
+  /** 留空 src = 2s 空占位；带 src 时缺省扩到 sourceDur。 */
+  readonly dur?: number;
+  readonly src?: string;
+  readonly sourceDur?: number;
+  readonly srcOffset?: number;
+  readonly volume?: number;
+  readonly muted?: boolean;
+  /** true：把起点对到该范围最近拍点（无拍点保持原 at）。 */
+  readonly snapToBeat?: boolean;
+}
+
+export interface ClipLabAlignAudioOptions {
+  /** 只对拍这些 id；缺省 = 该范围全部音频块。 */
+  readonly ids?: readonly string[];
+  /** 距最近拍点不超过这个秒数才对齐；缺省 0.5s。 */
+  readonly tolerance?: number;
+}
 
 const env = (import.meta as unknown as { env?: { DEV?: boolean } }).env;
 
@@ -34,6 +63,10 @@ export type ClipLabMutation =
       readonly t?: number;
       /** registerMaterial 成功后的素材 kind。 */
       readonly kind?: string;
+      /** 音频操作的范围。 */
+      readonly scope?: ClipLabAudioScope;
+      /** 音频对拍移动的音频块数。 */
+      readonly moved?: number;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -304,6 +337,19 @@ export interface ClipLab {
   /** 自动补拍当前打开的片段：按 clip 关键帧显式落拍并把缺口补进拍点表（不删已有拍点；无缺口 changed:false）。 */
   autoFillClipBeats(): Promise<ClipLabMutation>;
   clearBeats(): Promise<ClipLabMutation>;
+
+  // ── 音频（主轨 project.mainAudio / 当前 clip 子轨 clip.audio）────────────
+  /** 加音频块：默认 2s 空占位（at 缺省当前播放头）；带 src+sourceDur 直接导入真实音频；可 snapToBeat 对最近拍点。 */
+  addAudio(input?: ClipLabAddAudioInput): Promise<ClipLabMutation>;
+  /** 给已有音频块导入 / 替换真实路径（占位首次导入自动扩到源时长；走 UI 同一文件校验）。 */
+  importAudio(scope: ClipLabAudioScope, id: string, src: string, sourceDur: number): Promise<ClipLabMutation>;
+  /** 改音频块字段：at / dur / srcOffset / volume / muted / sourceDur / src（子轨越界自动延长 clip.duration）。 */
+  setAudio(scope: ClipLabAudioScope, id: string, patch: AudioPatch): Promise<ClipLabMutation>;
+  removeAudio(scope: ClipLabAudioScope, id: string): Promise<ClipLabMutation>;
+  /** 选中 / 取消选中音频块（切右栏属性坞；id=null 取消）。 */
+  selectAudio(scope: ClipLabAudioScope, id: string | null): ClipLabMutation;
+  /** 一键音频对拍：把该范围所有（或 ids 指定）音频起点对齐到最近拍点（缺省 0.5s 容差）。 */
+  alignAudioToBeats(scope?: ClipLabAudioScope, options?: ClipLabAlignAudioOptions): Promise<ClipLabMutation>;
 }
 
 export function exposeClipLab(lab: ClipLab): void {

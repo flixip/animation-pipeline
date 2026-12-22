@@ -4,16 +4,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react';
 import type { Project } from '../../contract/schema/project.ts';
-import type { ClipMeta } from './ClipMainAxis.tsx';
+import type { ClipMeta } from './clip-meta.ts';
 import { beatRound } from '../../runtime/beat.ts';
 import { clipSpansOf } from './clip-spans.ts';
 import { patchProjectAddBeat } from './beat-ops.ts';
 import { clamp } from './clip-scale.ts';
-import { TRANSITION_LABEL } from './clip-transition.ts';
 import { BeatLane } from '../components/clip/BeatLane.tsx';
 import type { BeatLaneBlock } from '../components/clip/BeatLane.tsx';
+import { GlobalClipRow } from '../components/clip/GlobalClipRow.tsx';
 import { GlobalAudioLane, MAIN_AUDIO_ROW_H } from '../components/clip/GlobalAudioLane.tsx';
+import { GlobalAudioAlignButton } from '../components/clip/GlobalAudioAlignButton.tsx';
 import { mainAudioEnd } from './audio-read.ts';
+import { fitTimelinePps } from './timeline-fit.ts';
+import { attachTimelineWheel } from './timeline-wheel.ts';
+import { useClipTrim } from './useClipTrim.ts';
 
 /** 主轴时间轨的上次视图（缩放 + 横向滚动位置）；提到 ClipShell 持有，切片段内轴 / 总览后回来原样恢复。 */
 export interface GlobalTimelineViewState {
@@ -40,11 +44,13 @@ export interface GlobalTimelineProps {
   readonly onSelectAudio?: (id: string | null) => void;
   /** 不传则本组件自己记一份；ClipMainAxis 传入 ClipShell 的持久 ref。 */
   readonly viewRef?: MutableRefObject<GlobalTimelineViewState>;
+  /** 拖片段右缘松手提交时长（写盘与选中切段由 ClipShell 接管）。 */
+  readonly onCommitClipDuration?: (file: string, duration: number, note: string) => Promise<void>;
 }
 
-/** 全片适配时允许压到很低的 pps（例如 377s 的长片适配到 ~2.8px/s）；放大上限留给拍点精修。 */
 const MIN_PPS = 0.5;
 const MAX_PPS = 360;
+/** 适配时片段块平均宽不低于此值（见 timeline-fit）；片段一多就停在该缩放下横向滚动，不硬塞。 */
 const PAD_X = 10;
 /** 刻度行兼作拍点行：上面 20px 刻度文字，下面 14px 叠橙色拍点菱形（不再单独成轨）。 */
 const RULER_H = 34;
@@ -84,6 +90,7 @@ export function GlobalTimeline({
   selectedAudioId = null,
   onSelectAudio,
   viewRef,
+  onCommitClipDuration,
 }: GlobalTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -92,12 +99,30 @@ export function GlobalTimeline({
   const savedView = viewStateRef.current;
   const [viewportW, setViewportW] = useState(0);
   const [pps, setPps] = useState<number>(() => savedView.pps ?? 8);
+  const ppsRef = useRef(pps);
+  ppsRef.current = pps;
   const [autoFit, setAutoFit] = useState<boolean>(() => (savedView.pps === null ? true : savedView.autoFit));
   const [hint, setHint] = useState<string | null>(null);
   const restoredScrollRef = useRef(false);
   const skipAutoScrollRef = useRef(savedView.pps !== null);
 
-  const { spans: segments, total } = useMemo(() => clipSpansOf(project, meta), [project, meta]);
+  const manualResizeStart = useCallback((): void => {
+    viewStateRef.current.pps = ppsRef.current;
+    viewStateRef.current.autoFit = false;
+    setAutoFit(false);
+  }, [viewStateRef]);
+  const trim = useClipTrim({
+    pps,
+    onCommit: onCommitClipDuration ?? (() => Promise.reject(new Error('未接入片段时长提交'))),
+    onHint: setHint,
+    onManualStart: manualResizeStart,
+  });
+  const liveMeta = useMemo<Readonly<Record<string, ClipMeta>>>(() => {
+    const preview = trim.preview;
+    if (preview === null) return meta;
+    return { ...meta, [preview.file]: { ...meta[preview.file], duration: preview.duration } };
+  }, [meta, trim.preview]);
+  const { spans: segments, total } = useMemo(() => clipSpansOf(project, liveMeta), [project, liveMeta]);
   /** 主轨音频可能超出最后一段 clip：视图总宽按两者较大值算，保证音频块可见。 */
   const viewTotal = useMemo(() => Math.max(total, mainAudioEnd(project)), [project, total]);
 
@@ -139,16 +164,17 @@ export function GlobalTimeline({
   const usableW = Math.max(60, viewportW - PAD_X * 2);
   const fitPps = useMemo(() => {
     if (!(viewTotal > 0) || !(usableW > 0)) return 8;
-    return clamp(usableW / viewTotal, MIN_PPS, MAX_PPS);
-  }, [viewTotal, usableW]);
+    return fitTimelinePps({
+      viewportW: usableW, duration: viewTotal, blockDurs: segments.map((segment) => segment.duration),
+      minPps: MIN_PPS, maxPps: MAX_PPS,
+    });
+  }, [viewTotal, usableW, segments]);
   const minPps = Math.min(fitPps, MIN_PPS);
 
   useEffect(() => {
     if (autoFit) setPps(fitPps);
   }, [autoFit, fitPps]);
 
-  const ppsRef = useRef(pps);
-  ppsRef.current = pps;
   const fitRef = useRef(fitPps);
   fitRef.current = fitPps;
   const viewTotalRef = useRef(viewTotal);
@@ -200,21 +226,11 @@ export function GlobalTimeline({
     if (scrollRef.current !== null) scrollRef.current.scrollLeft = 0;
   }, [viewStateRef]);
 
-  // Ctrl+滚轮缩放（锚指针）；滚轮竖向转横向滚动（有横向溢出时）。
+  // Ctrl+滚轮缩放（锚指针）；竖向滚轮在有横向溢出时转横向滚动。
   useEffect(() => {
     const el = scrollRef.current;
     if (el === null) return;
-    const onWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        zoomRef.current(ppsRef.current * Math.exp(-event.deltaY * 0.0015), event.clientX);
-      } else if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && el.scrollWidth > el.clientWidth + 1) {
-        event.preventDefault();
-        el.scrollLeft += event.deltaY;
-      }
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return attachTimelineWheel(el, (factor, clientX) => zoomRef.current(ppsRef.current * factor, clientX));
   }, []);
 
   /** 节拍轨 / 刻度自己触发的 seek：这次 filmT 变化不自动横滚，免得指针下的内容在拖动中途移位。 */
@@ -238,6 +254,7 @@ export function GlobalTimeline({
       skipAutoScrollRef.current = false;
       return;
     }
+    if (trim.resizingFile !== null) return;
     const el = scrollRef.current;
     if (el === null || !(total > 0)) return;
     const x = PAD_X + clamp(filmT, 0, total) * pps;
@@ -245,7 +262,7 @@ export function GlobalTimeline({
     const right = left + el.clientWidth;
     if (x < left + 16) el.scrollLeft = Math.max(0, x - 16);
     else if (x > right - 24) el.scrollLeft = Math.max(0, x - el.clientWidth * 0.2);
-  }, [filmT, filmPlaying, pps, total]);
+  }, [filmT, filmPlaying, pps, total, trim.resizingFile]);
 
   const seekDragRef = useRef(false);
   const timeAtClientX = (clientX: number): number => {
@@ -321,8 +338,13 @@ export function GlobalTimeline({
   return (
     <div className="clip-gtl" data-testid="clip-global-timeline">
       <div className="clip-tl-bar clip-gtl-bar">
-        <span className="clip-tl-hint">
-          全局时间轨 · 点 / 拖刻度定位 · 双击刻度空白加拍点 · 单击片段选中 / 双击进入 · 下方音频轨可选中 / 拖动
+        <span
+          className="clip-tl-help"
+          data-testid="clip-gtl-help"
+          title="全局时间轨：点 / 拖刻度定位；双击刻度空白加拍点；单击片段选中，双击进入，拖右缘改时长；下方音频轨可选中 / 拖动。"
+          aria-label="全局时间轨操作说明"
+        >
+          ?
         </span>
         {hint !== null ? (
           <span className="clip-tl-hint warn clip-gtl-hint" role="alert">
@@ -330,6 +352,7 @@ export function GlobalTimeline({
           </span>
         ) : null}
         <span className="clip-tl-grow" />
+        <GlobalAudioAlignButton project={project} onCommitProject={onCommitProject} onError={setHint} />
         <button
           type="button"
           className="clip-gtl-add"
@@ -350,7 +373,12 @@ export function GlobalTimeline({
           >
             −
           </button>
-          <button type="button" data-testid="clip-gtl-zoom-fit" title="把整部片适配进视口" onClick={fitAll}>
+          <button
+            type="button"
+            data-testid="clip-gtl-zoom-fit"
+            title="适配：尽量放进视口；块平均宽低于可读下限时停在当前缩放，从左端起排、可横向滚动"
+            onClick={fitAll}
+          >
             适配
           </button>
           <button
@@ -420,57 +448,17 @@ export function GlobalTimeline({
                 />
               </div>
               <div className="clip-gtl-clip-row" style={{ height: CLIP_ROW_H }}>
-                {segments.map((segment, index) => {
-                  const left = segment.start * pps;
-                  const width = Math.max(segment.duration * pps, 2);
-                  const active = segment.file === currentFile;
-                  const progress =
-                    filmT <= segment.start
-                      ? 0
-                      : filmT >= segment.start + segment.duration
-                        ? 1
-                        : segment.duration > 0
-                          ? (filmT - segment.start) / segment.duration
-                          : 0;
-                  const showName = width >= 30;
-                  const showDur = width >= 72;
-                  const prevId = index > 0 ? (segments[index - 1]?.clipId ?? '上一段') : '上一段';
-                  return (
-                    <div
-                      key={segment.file}
-                      className="clip-gtl-clip"
-                      data-testid="clip-gtl-clip"
-                      data-clip={segment.file}
-                      data-active={active ? '1' : undefined}
-                      style={{ left, width }}
-                      title={`${segment.clipId} · ${segment.start.toFixed(2)}–${(segment.start + segment.duration).toFixed(2)}s（${segment.duration.toFixed(2)}s）· 单击选中 / 双击进入片段`}
-                      onClick={() => onPick(segment.file)}
-                      onDoubleClick={() => onEnter(segment.file)}
-                    >
-                      {progress > 0 ? (
-                        <span className="clip-gtl-clip-fill" style={{ width: `${Math.round(progress * 1000) / 10}%` }} />
-                      ) : null}
-                      {showName ? <span className="clip-gtl-clip-name">{segment.clipId}</span> : null}
-                      {showDur ? <span className="clip-gtl-clip-dur">{segment.duration.toFixed(2)}s</span> : null}
-                      {segment.transition === undefined ? null : (
-                        <button
-                          type="button"
-                          className="clip-gtl-trans"
-                          data-testid="clip-gtl-transition"
-                          data-kind={segment.transition.kind}
-                          title={`${prevId} → ${segment.clipId}：${TRANSITION_LABEL[segment.transition.kind]} ${segment.transition.dur}s（点它看属性）`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onPick(segment.file);
-                          }}
-                          onDoubleClick={(event) => event.stopPropagation()}
-                        >
-                          ⋈
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                <GlobalClipRow
+                  segments={segments}
+                  pps={pps}
+                  currentFile={currentFile}
+                  filmT={filmT}
+                  resizingFile={trim.resizingFile}
+                  meta={meta}
+                  onPick={onPick}
+                  onEnter={onEnter}
+                  onTrimDown={trim.beginTrim}
+                />
               </div>
               <GlobalAudioLane
                 project={project}

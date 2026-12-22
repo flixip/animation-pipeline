@@ -27,7 +27,6 @@ import {
   patchCoreFade,
   patchCorePlacement,
   patchCorePose,
-  patchCoreSpec,
   patchCoreText,
   removeCorePoseKey,
   setCoreKeyEase,
@@ -45,9 +44,9 @@ import {
 import type { PendingPose } from './clip-pose.ts';
 import { clamp } from './clip-scale.ts';
 import { roundT } from './clip-ops.ts';
-import { inspectCodeMaterial } from './clip-material.ts';
 import { NumField } from './NumField.tsx';
-import { ProcFields } from './ProcFields.tsx';
+import { ProcSection } from './ProcSection.tsx';
+import type { ClipToastKind } from './ClipToast.tsx';
 import { CardOpacityField, TextContentField } from './InspectorFields.tsx';
 export interface ClipInspectorProps {
   readonly clip: ClipCore;
@@ -78,10 +77,14 @@ export interface ClipInspectorProps {
   readonly material?: Material | null;
   /** 程序化素材加载失败的原因（code.js 源码门禁 / 导出校验 / 取文件失败）。 */
   readonly materialError?: string | null;
+  /** 工程帧率：程序化动作烘焙按它采样关键帧。 */
+  readonly fps?: number;
   /** 收起右栏（按钮放在面板顶部）。 */
   readonly onCollapse?: () => void;
   /** 显式动作：在播放头给镜头打一帧聚焦到这个块。 */
   readonly onFocusCamera?: () => void;
+  /** 操作失败 / 锁帧提示走右下 toast。 */
+  readonly onNotify?: (message: string, kind?: ClipToastKind) => void;
 }
 
 type NoticeWhere = 'existence' | 'text' | 'card' | 'spec' | 'pose' | 'keys';
@@ -120,8 +123,10 @@ export function ClipInspector({
   onSelectBone,
   material = null,
   materialError = null,
+  fps = 30,
   onCollapse,
   onFocusCamera,
+  onNotify,
 }: ClipInspectorProps) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const targetId = instance?.id ?? '';
@@ -395,7 +400,6 @@ export function ClipInspector({
     previewNext(() => patchCoreCard(clip, instance.id, patch));
   };
   const procMaterial = prototype !== undefined && prototype.engine === 'code' ? material : null;
-  const procGroups = procMaterial === null ? [] : inspectCodeMaterial(procMaterial, instance);
 
   return (
     <aside className="clip-side" data-testid="clip-inspector">
@@ -725,32 +729,21 @@ export function ClipInspector({
       )}
 
       {prototype !== undefined && prototype.engine === 'code' ? (
-        <section className="ci-sec" data-testid="ci-proc">
-          <div className="ci-sec-title">
-            素材参数
-            <Help text="程序化素材自己声明的参数（来自 code.js 的 spec 默认值与 inspect 字段描述）；平台只按字段描述生成控件，不知道素材内部画了什么。改数字立即预览画布，停手 0.1s / 失焦 / 回车才落盘；Esc 撤销未落盘输入。" />
-            <span className="ci-sec-sub">{prototype.kind}</span>
-          </div>
-          {procMaterial === null ? (
-            <p className="ci-note ci-warn" role={materialError === null ? undefined : 'alert'}>
-              {materialError === null ? '程序化素材加载中…' : `程序化素材加载失败：${materialError}`}
-            </p>
-          ) : procGroups.length === 0 ? (
-            <p className="ci-note">这个程序化素材没有声明可调参数。</p>
-          ) : (
-            <ProcFields
-              groups={procGroups}
-              spec={instance.spec}
-              onPreview={(key, value) => previewNext(() => patchCoreSpec(clip, instance.id, { [key]: value }))}
-              onCommit={(key, value) =>
-                run('spec', () => patchCoreSpec(clip, instance.id, { [key]: value }), `改 ${instance.id} 参数 ${key}=${String(value)}`)
-              }
-              onCancel={cancelTransient}
-              onBaseline={captureBaseline}
-            />
-          )}
-          {noticeAt('spec')}
-        </section>
+        <ProcSection
+          clip={clip}
+          instance={instance}
+          protoKind={prototype.kind}
+          material={procMaterial}
+          materialError={materialError}
+          localT={localT}
+          inside={inside}
+          fps={fps}
+          onPreview={(next) => onPreview?.(next)}
+          onCommit={(next, note) => { setNotice(null); onCommit(next, note); }}
+          onNotify={onNotify}
+          onCancel={cancelTransient}
+          onBaseline={captureBaseline}
+        />
       ) : null}
 
       {subtitle ? null : (

@@ -6,6 +6,17 @@ import type { SceneState } from '../../scene-store.ts';
 import type { Prototype } from '../../../contract/schema/prototype.ts';
 import type { PaintView } from '../PaintChrome.tsx';
 import type { PaintLayersProps } from './layers-model.ts';
+import { findProto } from '../../lookup.ts';
+
+/**
+ * 侧栏视图收口：程序化实例（engine:'code'）没有图层概念，永远不进入图层选择器。
+ * 素材行被选中时请求 'layers'，若它是 code 就留在素材清单（右栏调属性 / 动作）。
+ */
+export function sideViewFor(state: SceneState, kind: string | null, requested: PaintView): PaintView {
+  if (requested !== 'layers' || kind === null || state.scene === null) return requested;
+  const found = findProto(state.scene, kind);
+  return found?.proto.engine === 'code' ? 'assets' : requested;
+}
 
 /**
  * 侧栏看到的场景：编辑草稿 / 预览优先，与画布同一份。

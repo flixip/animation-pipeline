@@ -1,7 +1,7 @@
 // 核心剪辑模型的只读换算（不依赖 runtime / host）。
 //
-// 底层姿态按通道存轨道；界面上「一个菱形关键帧」= 同一局部时刻上所有通道的关键帧集合。
-// 这个文件负责把这个集合算出来：有哪些时刻（coreKeyTimes）、某一刻各通道写了什么值 / 什么 ease
+// 底层姿态按通道存轨道；界面上的「一帧」= 某一时刻实例全部状态（基础 + 骨姿态 + 属性）的快照。
+// 这个文件负责把帧算出来：有哪些时刻（coreKeyTimes）、某一刻各通道写了什么值 / 什么 ease
 // （coreKeyChannels / coreEasesAt）、以及实例里最晚的关键帧时间（coreMaxKeyTime）。
 import type { ClipInstance, CoreEase, CoreTrack, TrackKey } from './schema/clip-core.ts';
 
@@ -11,8 +11,18 @@ export type CoreBaseChannel = (typeof CORE_BASE_CHANNELS)[number];
 
 const T_EPS = 1e-6;
 
-/** 实例上所有通道的关键帧时间并集（相对存在起点的局部秒），升序去重。 */
-export function coreKeyTimes(instance: ClipInstance): number[] {
+const dedupeTimes = (times: number[]): number[] => {
+  times.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const t of times) {
+    const last = out[out.length - 1];
+    if (last === undefined || Math.abs(t - last) > T_EPS) out.push(t);
+  }
+  return out;
+};
+
+/** 只算基础 / 骨姿态轨道上的关键帧时间（运动段推导用，不掺属性帧）。 */
+const motionKeyTimes = (instance: ClipInstance): number[] => {
   const times: number[] = [];
   const collect = (track: CoreTrack | undefined): void => {
     if (track === undefined) return;
@@ -28,13 +38,30 @@ export function coreKeyTimes(instance: ClipInstance): number[] {
   if (instance.motion?.bones !== undefined) {
     for (const track of Object.values(instance.motion.bones)) collect(track);
   }
-  times.sort((a, b) => a - b);
-  const out: number[] = [];
-  for (const t of times) {
-    const last = out[out.length - 1];
-    if (last === undefined || Math.abs(t - last) > T_EPS) out.push(t);
+  return dedupeTimes(times);
+};
+
+/**
+ * 实例上所有「帧」的局部时刻并集（相对存在起点，升序去重）。
+ *
+ * 一帧 = 这一时刻实例的完整状态：基础/骨姿态关键帧、动作起止、块外手动属性键都在同一个集合里；
+ * 动作块内部 30fps 采样键只是时间采样数据，不单独成为帧，不进入这个集合。
+ */
+export function coreKeyTimes(instance: ClipInstance): number[] {
+  const times = motionKeyTimes(instance);
+  const blocks = instance.actionBlocks ?? [];
+  for (const block of blocks) {
+    times.push(block.at, block.at + block.dur);
   }
-  return out;
+  for (const [prop, track] of Object.entries(instance.propTracks ?? {})) {
+    for (const key of track) {
+      const insideBlock = blocks.some(
+        (block) => block.writes.includes(prop) && key.t > block.at + T_EPS && key.t < block.at + block.dur - T_EPS,
+      );
+      if (!insideBlock) times.push(key.t);
+    }
+  }
+  return dedupeTimes(times);
 }
 
 /** 实例上最晚的关键帧时间；一个关键帧都没有返回 null。 */
@@ -124,7 +151,7 @@ const spanActive = (track: CoreTrack | undefined, a: number, b: number): boolean
 };
 
 export function coreActionSegments(instance: ClipInstance): CoreActionSegment[] {
-  const times = coreKeyTimes(instance);
+  const times = motionKeyTimes(instance);
   if (times.length < 2) return [];
   const base = instance.motion?.base;
   const bones = instance.motion?.bones;

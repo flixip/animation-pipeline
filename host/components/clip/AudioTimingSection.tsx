@@ -28,6 +28,14 @@ export function AudioTimingSection({
       <div className="ci-sec-title">
         时间与裁切
         <span className="ci-sec-sub">非破坏</span>
+        <span
+          className="ci-help"
+          data-testid="audio-timing-help"
+          title="拖块体平移；拖左右端裁切（左端改源内偏移，右端改时长）。子轨拖出片段末尾会自动延长片段。"
+          aria-label="音频时间与裁切操作说明"
+        >
+          ?
+        </span>
       </div>
       <div className="audio-num-grid">
         <span className="ci-label">起点</span>
@@ -69,7 +77,6 @@ export function AudioTimingSection({
           onCancel={cancelPreview}
         />
       </div>
-      <p className="ci-note">拖块体平移；拖左右端裁切（左端改源内偏移，右端改时长）。子轨拖出片段末尾会自动延长片段。</p>
     </section>
   );
 }

@@ -1,38 +1,42 @@
-// 剪辑区加载程序化原型（engine:'code'）：工程里每份 `code.js` 经 codeLoader 取源码，
-// 依次过源码门禁 / 导出校验，变成统一 `Material`。平台渲染与属性面板都不认识具体素材。
+// 工程里的程序化原型（engine:'code'）加载：每份 `code.js` 经 codeLoader 取源码，
+// 依次过源码门禁 / 导出校验，变成统一 `Material`。绘画区与剪辑区共用这一份。
 //
 // 素材文件变了（换工程 / reload scene）就重载；正在加载或加载失败的 kind 都留在状态里，
 // 画布用占位框兜底、右栏就近报原因（不会静默消失）。
 import { useEffect, useMemo, useState } from 'react';
-import type { Prototype } from '../../../contract/schema/prototype.ts';
-import type { Material } from '../../../contract/types.ts';
-import { createMaterial } from '../../../runtime/interpreters/registry.ts';
-import { createCodeLoader } from '../../store/codeLoader.ts';
-import type { WriterTarget } from '../../store/dispatch.ts';
-import { messageOf } from '../clip-ops.ts';
+import type { Prototype } from '../../contract/schema/prototype.ts';
+import type { Material } from '../../contract/types.ts';
+import { createMaterial } from '../../runtime/interpreters/registry.ts';
+import { createCodeLoader } from '../store/codeLoader.ts';
+import type { WriterTarget } from '../store/dispatch.ts';
 
-export interface ClipMaterialsState {
+export interface CodeMaterialsState {
   readonly materials: ReadonlyMap<string, Material>;
   readonly errors: ReadonlyMap<string, string>;
   readonly loading: ReadonlySet<string>;
   readonly version: number;
 }
 
-const EMPTY: ClipMaterialsState = {
+const EMPTY: CodeMaterialsState = {
   materials: new Map(),
   errors: new Map(),
   loading: new Set(),
   version: 0,
 };
 
-export function useClipMaterials(prototypes: readonly Prototype[], target: WriterTarget | null): ClipMaterialsState {
-  const [state, setState] = useState<ClipMaterialsState>(EMPTY);
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export function useCodeMaterials(prototypes: readonly Prototype[], target: WriterTarget | null): CodeMaterialsState {
+  const [state, setState] = useState<CodeMaterialsState>(EMPTY);
   const codeProtos = useMemo(
     () => prototypes.filter((proto): proto is Extract<Prototype, { engine: 'code' }> => proto.engine === 'code'),
     [prototypes],
   );
   const signature = useMemo(
-    () => `${target?.root ?? ''}\n${codeProtos.map((proto) => `${proto.kind}|${proto.file}`).join('\n')}`,
+    () =>
+      `${target?.root ?? ''}\n${codeProtos
+        .map((proto) => `${proto.kind}|${proto.file}|${JSON.stringify(proto.customActions ?? [])}`)
+        .join('\n')}`,
     [target?.root, codeProtos],
   );
 

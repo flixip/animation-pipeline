@@ -2,9 +2,9 @@
 //   - 时间轨（默认）：线性全局时间轴（刻度行叠拍点 / 紧凑片段轨），负责拍点编辑与后续音轨；
 //   - 总览：clip PPT 式大块 + 首帧缩略图，只做全局浏览 / 进入片段 / 看转场，不再承载拍点编辑。
 // 两个视图共用 project / filmT / 选中与进入回调，视图选择记在 localStorage。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import type { ClipCore, CoreTransition } from '../../contract/schema/clip-core.ts';
+import type { ClipCore } from '../../contract/schema/clip-core.ts';
 import type { Project } from '../../contract/schema/project.ts';
 import type { Prototype } from '../../contract/schema/prototype.ts';
 import type { Material } from '../../contract/types.ts';
@@ -14,15 +14,10 @@ import { ClipAxisBlock } from '../components/clip/ClipAxisBlock.tsx';
 import type { ClipAxisThumbContext } from '../components/clip/ClipAxisThumb.tsx';
 import { GlobalTimeline } from './GlobalTimeline.tsx';
 import type { GlobalTimelineViewState } from './GlobalTimeline.tsx';
+import type { ClipMeta } from './clip-meta.ts';
 import { useProtoTextures } from './hooks/useProtoTextures.ts';
 import { clipSpansOf } from './clip-spans.ts';
 import { TRANSITION_LABEL } from './clip-transition.ts';
-
-export interface ClipMeta {
-  readonly duration: number;
-  readonly transitionIn?: CoreTransition;
-  readonly missing?: boolean;
-}
 
 export interface ClipMainAxisProps {
   readonly project: Project;
@@ -52,15 +47,13 @@ export interface ClipMainAxisProps {
   readonly onSelectAudio?: (id: string | null) => void;
   /** 时间轨上次的缩放 / 横向滚动位置（由 ClipShell 持有，切片段内轴或总览回来恢复）。 */
   readonly timelineViewRef?: MutableRefObject<GlobalTimelineViewState>;
+  /** 主轴时间轨拖片段右缘调时长：切段（不跳播放头）与提交。 */
+  readonly onCommitClipDuration?: (file: string, duration: number, note: string) => Promise<void>;
 }
 
 /** 缝隙 2px：两个 clip 之间收窄到 1–2px；转场按钮用绝对定位压在缝上并向两侧交叠。 */
-const SEAM_PX = 2;
-/** 总览块密度：块宽 = max(duration * pps, MIN_BLOCK_PX)。pps 按视口适配算（长片会压到很小）；
- *  短块保底宽度按块高 128 的 16:9 画幅算（228px），总览卡片比例和 PPT 页缩略图一致，不再是方卡。 */
-const MIN_PPS = 1;
-const MAX_PPS = 160;
-const MIN_BLOCK_PX = 228;
+/** 总览卡片固定 16:9（块高 128 → 宽 228），像 PPT 页缩略图；不再按时长比例横向拉长长片段（时长只写在卡片底部，时间比例看时间轨）。 */
+const OVERVIEW_BLOCK_W = 228;
 
 type AxisView = 'timeline' | 'overview';
 const VIEW_STORAGE_KEY = 'anim.clip.axisView.v1';
@@ -90,11 +83,10 @@ export function ClipMainAxis({
   selectedAudioId = null,
   onSelectAudio,
   timelineViewRef,
+  onCommitClipDuration,
 }: ClipMainAxisProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<AxisView>(loadAxisView);
-  const [width, setWidth] = useState(0);
-  const [pps, setPps] = useState(MIN_PPS);
   const textures = useProtoTextures(prototypes, target);
   const thumb = useMemo<ClipAxisThumbContext>(
     () => ({
@@ -113,34 +105,12 @@ export function ClipMainAxis({
     writeStorage(VIEW_STORAGE_KEY, next);
   };
 
-  // 总览视图横向滚动容器宽度：切回总览时重新挂载，需要重新测量。
-  useEffect(() => {
-    if (view !== 'overview') return;
-    const element = scrollRef.current;
-    if (element === null) return;
-    const measure = (): void => setWidth(element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [view]);
-
   const metas = project.clips.map((entry) => meta[entry.file]);
   const known = metas.every((item) => item !== undefined);
   const { starts, total } = clipSpansOf(project, meta);
   const count = project.clips.length;
   const beatCount = project.beats?.beats.length ?? 0;
   const beatBpm = project.beats?.bpm;
-
-  // 总览：pps 按容器宽度 / 总时长适配（只在 [MIN_PPS, MAX_PPS] 夹取）；单块宽度再按 MIN_BLOCK_PX（128 高的 16:9≈228px）兜底。
-  // 这样 55 段 377s 的长片每块 228×128（和 PPT 页缩略图同比例、一屏约 4 段），而不是被 56px/s 下限撑到 300–400px。
-  useEffect(() => {
-    if (view !== 'overview') return;
-    if (!(width > 0) || count === 0) return;
-    const seams = Math.max(0, count - 1) * SEAM_PX;
-    const raw = total > 0 ? (width - 24 - seams) / total : MAX_PPS;
-    setPps(Math.min(Math.max(raw, MIN_PPS), MAX_PPS));
-  }, [view, width, total, count]);
 
   // 滚轮竖向滚动 → 横向滚动（有横向溢出时才接管，避免吃掉页面正常滚动）。
   useEffect(() => {
@@ -181,7 +151,7 @@ export function ClipMainAxis({
           ? el.scrollWidth - el.clientWidth
           : el.scrollLeft + (b.right - v.right + pad);
     }
-  }, [view, activeIndex, count, width, pps, filmT]);
+  }, [view, activeIndex, count, filmT]);
 
   const canTimeline =
     onSelectBeat !== undefined &&
@@ -270,6 +240,7 @@ export function ClipMainAxis({
           selectedAudioId={selectedAudioId}
           onSelectAudio={onSelectAudio}
           viewRef={timelineViewRef}
+          onCommitClipDuration={onCommitClipDuration}
         />
       ) : (
         <div className="clip-tl-scroll clip-axis-scroll" data-testid="clip-axis-scroll" ref={scrollRef}>
@@ -281,7 +252,7 @@ export function ClipMainAxis({
                 {project.clips.map((entry, index) => {
                   const info = meta[entry.file];
                   const duration = info?.duration ?? 0;
-                  const blockW = Math.max(duration > 0 ? duration * pps : MIN_BLOCK_PX, MIN_BLOCK_PX);
+                  const blockW = OVERVIEW_BLOCK_W;
                   const transition = info?.transitionIn;
                   const active = entry.file === currentFile;
                   const prev = index > 0 ? project.clips[index - 1] : undefined;

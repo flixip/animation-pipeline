@@ -59,6 +59,8 @@ export type PaintDocksBase = {
   readonly onBoneLiveEnd?: () => void;
   /** 多选时的「选中」坞；非空时不再显示单块「实例属性」。 */
   readonly selectionDock?: ReactNode;
+  /** 程序化实例的「实例属性」坞（属性面板 + 动作分区）；fig 素材为空。 */
+  readonly codeDock?: ReactNode;
   /** 参考图（M3-09）：由 `PaintRight` 组装成节点递进来，坞只管摆位置。 */
   readonly refDock?: ReactNode;
   /** 日志（M3-10）：同上，显隐由坞注册表 `log` 决定（顶部「视图」菜单）。 */

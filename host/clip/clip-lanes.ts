@@ -169,6 +169,7 @@ export function withNewFrontInstance(clip: ClipCore, instance: ClipInstance): Cl
 
 /**
  * 竖向把一个存在块挪到第 `targetRowIndex` 条轨道（从上往下数，0 = 最上面）。
+ * `targetRowIndex === layout.rows.length` 表示时间轴最下方始终预留的那条空轨：在那里落下会新建一条最下层轨道。
  * 目标轨道该时段与别的块重叠时抛 CoreEditError；成功返回写实 lane 且重排好数组顺序的 clip。
  */
 export function assignLane(clip: ClipCore, instanceId: string, targetRowIndex: number): ClipCore {
@@ -177,15 +178,14 @@ export function assignLane(clip: ClipCore, instanceId: string, targetRowIndex: n
   const fromIndex = layout.rowOf.get(instanceId);
   if (fromIndex === undefined) throw new CoreEditError(`实例 "${instanceId}" 不存在`);
   const target = Math.trunc(targetRowIndex);
-  if (target < 0 || target >= layout.rows.length) {
-    throw new CoreEditError(`目标轨道不存在（只有 ${layout.rows.length} 条轨道）`);
+  if (target < 0 || target > layout.rows.length) {
+    throw new CoreEditError(`目标轨道不存在（只有 ${layout.rows.length} 条轨道和 1 条空轨）`);
   }
   if (target === fromIndex) return base;
   const instance = base.instances.find((item) => item.id === instanceId);
   if (instance === undefined) throw new CoreEditError(`实例 "${instanceId}" 不存在`);
   const targetRow = layout.rows[target];
-  if (targetRow === undefined) throw new CoreEditError(`目标轨道不存在（只有 ${layout.rows.length} 条轨道）`);
-  const conflict = targetRow.instances.find((other) => other.id !== instanceId && blocksOverlap(instance, other));
+  const conflict = targetRow?.instances.find((other) => other.id !== instanceId && blocksOverlap(instance, other));
   if (conflict !== undefined) {
     const a = instance.existence.at.toFixed(2);
     const b = (instance.existence.at + instance.existence.dur).toFixed(2);
@@ -200,8 +200,13 @@ export function assignLane(clip: ClipCore, instanceId: string, targetRowIndex: n
   const fromList = (groups.get(fromRow.lane) ?? []).filter((item) => item.id !== instanceId);
   if (fromList.length === 0) groups.delete(fromRow.lane);
   else groups.set(fromRow.lane, fromList);
-  const targetList = groups.get(targetRow.lane) ?? [];
-  groups.set(targetRow.lane, [...targetList, instance]);
+  if (targetRow === undefined) {
+    const maxLane = layout.rows.reduce((max, row) => Math.max(max, row.lane), -1);
+    groups.set(maxLane + 1, [instance]);
+  } else {
+    const targetList = groups.get(targetRow.lane) ?? [];
+    groups.set(targetRow.lane, [...targetList, instance]);
+  }
   return { ...base, instances: materializeRows(rowsFromGroups(groups)) };
 }
 

@@ -23,9 +23,9 @@ import {
 import { ProjectEditError, patchProjectFps, patchProjectOutput, roundT } from './clip-ops.ts';
 import { patchClipBackground, patchClipTransition, TRANSITION_LABEL } from './clip-transition.ts';
 import { NumField } from './NumField.tsx';
+import { clipEffectiveEnd, clipMinDuration } from './clip-meta.ts';
 import { ExportHtmlBox } from '../components/clip/ExportHtmlBox.tsx';
 import type { HtmlExportResult } from '../store/fsClient.ts';
-
 export interface ClipPanelProps {
   readonly clip: ClipCore | null;
   readonly project: Project;
@@ -189,13 +189,13 @@ export function ClipPanel({
           <NumField
             value={clip.duration}
             step={0.5}
-            min={MIN_DUR}
-            title="整段片子的长度（秒）"
+            min={clipMinDuration(clip)}
+            title={`整段片子的长度（秒）；有效内容到 ${clipEffectiveEnd(clip).toFixed(2)}s，最短可缩到 ${clipMinDuration(clip).toFixed(2)}s`}
             onPreview={(next) => previewClip(() => patchClipDuration(clip, next))}
             onCancel={() => onClipPreview?.(null)}
             onCommit={(next) => runClip(() => patchClipDuration(clip, next), `片段时长 ${next}s`)}
           />
-          <span className="ci-unit">s</span>
+          <span className="ci-unit">s · 有效 {clipEffectiveEnd(clip).toFixed(2)}s</span>
         </div>
         <div className="ci-line">
           <span className="ci-label">背景</span>

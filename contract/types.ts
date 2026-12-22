@@ -5,6 +5,7 @@
 
 import type { ZodType } from 'zod';
 import type { InspectorGroup } from './inspector.ts';
+import type { CoreTrack } from './schema/clip-core.ts';
 
 /** 世界坐标（像素无关）。与 Screen 不同型：anim 里 camRect 手算、屏幕与实例盒子混用，是同一类 bug 的温床。 */
 export type World = Readonly<{ x: number; y: number }> & { readonly __world: unique symbol };
@@ -27,34 +28,6 @@ export type Secs = number;
 /** 层级 id：'A' | 'A:cell:2' | 'A:head'（arch-1.7 D3）。 */
 export type InstanceId = string;
 export type ClipId = string;
-
-/**
- * 程序化原型能力表沿用的属性组词汇（`code.ts` 校验 `actions[].writes` 用）。
- * 它只描述"素材能力声明能改哪类量"，不是新的剪辑存储模型；剪辑核心见 clip-core.ts。
- */
-export const ATTR_GROUPS = [
-  'position',
-  'shape',
-  'opacity',
-  'content',
-  'attention',
-  'structure',
-  'relation',
-] as const;
-
-export type AttrGroup = (typeof ATTR_GROUPS)[number];
-
-/** 程序化原型能力表不许复用的保留名（由运行时统一处理，不让素材自己再声明一遍）。 */
-export const GENERAL_VERBS = [
-  'appear',
-  'vanish',
-  'move',
-  'morph',
-  'type',
-  'emphasize',
-  'derive',
-  'point',
-] as const;
 
 /**
  * 素材（原型）拿到的快照：只读，改它不生效——想改就发动作（arch-1.7 D6）。
@@ -92,6 +65,8 @@ export interface InstanceView {
   readonly spec: Readonly<Record<string, unknown>>;
   /** 程序化素材的实例局部秒数（相对存在起点，确定性输入）。普通几何实例不读它。 */
   readonly time?: number;
+  /** 程序化素材当前时刻的连续属性读数（已合并默认值；普通几何实例为空）。 */
+  readonly props?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -188,27 +163,80 @@ export interface TexturePaintSpec {
   readonly bounds: Box;
 }
 
-/** 能力声明：素材说"我能被怎么动"，不实现就进不了片子（arch-1.7 D1/D4）。 */
-export interface ActionSpec<P = unknown> {
-  readonly name: string;
-  readonly writes: readonly AttrGroup[];
-  readonly params: ZodType<P>;
+/** 程序化实例的一条连续属性声明（试点只收数值型；离散值留在 spec 或动作参数里）。 */
+export interface PropertySpec {
+  readonly id: string;
+  readonly label: string;
+  readonly group?: string;
+  readonly type: 'number';
+  /** 只有连续属性可进插值、拖拽绑定与动作包装；缺省 true。 */
+  readonly continuous: boolean;
+  readonly default: number;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  readonly unit?: string;
+  /** 是否在属性面板外显；缺省 true。 */
+  readonly exposed: boolean;
+  /** 是否允许面板 / 绑定写入；缺省 true。 */
+  readonly writable: boolean;
+}
+export type PropertyDefs = Readonly<Record<string, PropertySpec>>;
+
+/** 拖拽绑定：指针位移（px）乘 scale 后累加到属性；axis 决定读 dx 还是 dy（缺省 x）。 */
+export interface DragPropBinding {
+  readonly scale: number;
+  readonly axis: 'x' | 'y';
+  readonly min?: number;
+  readonly max?: number;
+}
+export type PropertyBinding =
+  | {
+      readonly event: 'drag';
+      readonly target: 'self';
+      readonly props: Readonly<Record<string, DragPropBinding>>;
+    }
+  | {
+      readonly event: 'click';
+      readonly target: 'self';
+      readonly action: string;
+    };
+
+/** 固有连续动作包装：`expr(t, base)` 在归一化进度 t∈[0,1] 上给出所有写入属性的值，平台负责采样烘焙。 */
+export interface ActionWrap {
+  readonly id: string;
+  readonly label: string;
+  readonly dur: number;
+  readonly lockDur: boolean;
+  readonly writes: readonly string[];
+  readonly expr: (t: number, base: Readonly<Record<string, number>>) => Readonly<Record<string, number>>;
+}
+
+/** 一次动作烘焙的结果：按写入通道拆成普通关键帧轨道，时间从 0 开始（局部秒）。 */
+export interface ActionBake {
+  readonly actionId: string;
+  readonly dur: number;
+  readonly fps: number;
+  /** 采样帧数（含首尾端点）。 */
+  readonly frames: number;
+  readonly tracks: Readonly<Record<string, CoreTrack>>;
 }
 
 /**
- * 素材（原型）的运行时形态：只交四件（arch-1.7 D3）。
- * 文档层叫 `Prototype`（proto.json），运行时叫 `Material`——两个名字分开，
- * 免得"文档里的字段"和"运行时的方法"在一个类型里搅在一起。
+ * 素材（原型）的运行时形态：spec 是构造参数，properties / bindings / actions 是程序化实例的控制面。
+ * 文档层叫 `Prototype`（proto.json），运行时叫 `Material`——两个名字分开。
  */
 export interface Material {
   readonly kind: string;
   readonly spec: ZodType<Record<string, unknown>>;
-  readonly actions: readonly ActionSpec[];
+  readonly properties: PropertyDefs;
+  readonly bindings: readonly PropertyBinding[];
+  readonly actions: readonly ActionWrap[];
   draw(raster: Raster, view: InstanceView): void;
   measure?(view: InstanceView): Box;
   /**
-   * 检查器自述：素材只交“我额外有哪些字段”，不返回 React/DOM，也不声明 channel。
-   * channel 的公共模板由宿主按实例落在哪条轨给；没有实现时只显示公共模板。
+   * 检查器自述（旧版 spec 字段）：素材只交“我额外有哪些字段”，不返回 React/DOM，也不声明 channel。
+   * 新程序化实例优先走 properties / actions；旧 inspect 字段保持兼容。
    */
   inspect?(view: InstanceView): readonly InspectorGroup[];
 }

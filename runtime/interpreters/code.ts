@@ -1,18 +1,24 @@
-// B1a2 · 程序化原型：工程里的 `code.js` → 素材（arch-1.6 H5）
+// B1a2 · 程序化原型：工程里的 `code.js` → 素材（arch-1.7 H5 / arch-7 K7）
 //
 // 三件事只做在这里：
-//   1. **导出形状**：`{ spec?, draw, measure?, actions? }`，多一个键都不收；
-//   2. **能力表全量校验**：重名 / 未知属性组 / 参数不是纯数据 → **加载期就拒**（B11）；
+//   1. **导出形状**：`{ spec?, draw, measure?, properties?, bindings?, actions?, inspect? }`，多一个键都不收；
+//   2. **控制面校验**：连续属性 / 事件绑定 / 连续动作包装（校验在 code-controls.ts）；
 //   3. **源码门禁**：`Date.now` / `Math.random` / `document` / `import` 一处都不许有。
 //
 // 为什么不读文件：runtime 层不许碰 Node 内置模块（tools/check-layers.mjs）。
 // 文件怎么来由外部给一个 `CodeLoader`——dev 是动态 `import()`，产物期内联（H5），
 // 两条路喂进同一个校验函数，所以不会出现"dev 版实现"和"产物版实现"两份。
 //
-// 程序化素材的 `draw` 可以读实例局部秒 `ctx.time`（确定性输入，用于素材内部循环动画），
-// 但实例的基础变换 / 骨架姿态仍由剪辑区轨道求值，素材只负责自身内部表现。
-import type { Box, Material, Raster } from '../../contract/types.ts';
-import { ATTR_GROUPS, GENERAL_VERBS } from '../../contract/types.ts';
+// 程序化素材的 `draw` 可以读实例局部秒 `ctx.time`（素材内部氛围动画）与 `ctx.props`（平台求值的连续属性）；
+// 实例的基础变换 / 骨架姿态 / 属性轨道仍由剪辑区求值，素材只负责自身内部表现。
+import type {
+  ActionWrap,
+  Box,
+  Material,
+  PropertyBinding,
+  PropertyDefs,
+  Raster,
+} from '../../contract/types.ts';
 import type { Prototype } from '../../contract/schema/prototype.ts';
 import { recordOf } from '../../contract/schema/params.ts';
 import { INSPECTOR_CONTROLS, INSPECTOR_VALUE_PATHS } from '../../contract/inspector.ts';
@@ -20,26 +26,30 @@ import type { InspectorField, InspectorGroup } from '../../contract/inspector.ts
 import round4 from '../round.ts';
 import { DEG } from '../angle.ts';
 import { assertCodeSource } from '../../contract/code-source.ts';
+import { resolvePropertyDefaults } from '../action-wrap.ts';
+import {
+  assertCodeActions,
+  assertCodeBindings,
+  assertCodeProperties,
+  assertCustomActions,
+} from './code-controls.ts';
 
-/** 传给 `code.js` 的 draw 的上下文：时刻是实例局部秒（相对存在起点），确定性。 */
+/** 传给 `code.js` 的 draw 的上下文：time 是实例局部秒（确定性），props 是平台算好的连续属性读数。 */
 export interface CodeDrawContext {
   readonly time: number;
+  readonly props: Readonly<Record<string, number>>;
 }
 
-/** 一份 `code.js` 的默认导出。`spec` 是参数**默认值**，实例覆盖是浅合并（D8）。 */
+/** 一份 `code.js` 的默认导出。`spec` 是构造参数默认值；控制面走 properties / bindings / actions。 */
 export interface CodeExport {
   readonly spec?: Readonly<Record<string, unknown>>;
   readonly draw: (raster: Raster, box: Box, spec: Record<string, unknown>, ctx?: CodeDrawContext) => void;
   readonly measure?: (box: Box, spec: Record<string, unknown>) => Box;
-  readonly actions?: readonly CodeAction[];
-  /** 素材自述的实例参数面板字段（纯数据，不返回 UI）；默认值自动取 `spec`。 */
+  readonly properties?: PropertyDefs;
+  readonly bindings?: readonly PropertyBinding[];
+  readonly actions?: readonly ActionWrap[];
+  /** 素材自述的旧版实例参数面板字段（纯数据，不返回 UI）；默认值自动取 `spec`。 */
   readonly inspect?: readonly InspectorGroup[];
-}
-
-export interface CodeAction {
-  readonly name: string;
-  readonly writes: readonly string[];
-  readonly params?: Readonly<Record<string, unknown>>;
 }
 
 /** 外部交给校验函数的一份代码：源码文本（给门禁扫）+ 已求值的模块（给形状校验）。 */
@@ -51,8 +61,7 @@ export interface CodeFile {
 /** 按工程相对路径取一份代码。dev 用动态 import；产物期内联后由编译器提供。 */
 export type CodeLoader = (file: string, kind: string) => Promise<CodeFile>;
 
-const EXPORT_KEYS = new Set(['spec', 'draw', 'measure', 'actions', 'inspect']);
-const ACTION_KEYS = new Set(['name', 'writes', 'params']);
+const EXPORT_KEYS = new Set(['spec', 'draw', 'measure', 'properties', 'bindings', 'actions', 'inspect']);
 const GROUP_KEYS = new Set(['id', 'label', 'fields']);
 const FIELD_KEYS = new Set([
   'key',
@@ -178,66 +187,18 @@ function assertPlainData(value: unknown, where: string, seen: Set<object> = new 
   seen.delete(object);
 }
 
-/**
- * 导出形状 + 能力表校验（H5 / B11）。
- *
- * 三条都不许留到渲染期：一个坏 `actions` 会让整份工程的账本变脏，
- * 而报错点会飘到"某一帧画到一半"。
- */
-/** 校验能力表 `actions`：每项只许 name · writes · params，名字不重名、不占用通用动词。 */
-function assertCodeActions(raw: unknown, where: string): void {
-  if (!Array.isArray(raw)) {
-    throw new Error(`${where} 的 actions 必须是数组（能力表）`);
-  }
-  const names = new Set<string>();
-  raw.forEach((action: unknown, index: number) => {
-    const at = `${where} 的 actions[${index}]`;
-    if (typeof action !== 'object' || action === null || Array.isArray(action)) {
-      throw new Error(`${at} 必须是 { name, writes, params? }`);
-    }
-    const entry = action as Record<string, unknown>;
-    const extraKeys = Object.keys(entry).filter((key) => !ACTION_KEYS.has(key));
-    if (extraKeys.length > 0) {
-      throw new Error(`${at} 多出 ${extraKeys.join(' / ')}：能力表一项只许 name · writes · params`);
-    }
-    if (typeof entry.name !== 'string' || entry.name.trim() === '') {
-      throw new Error(`${at} 缺 name：能力表按名字分派`);
-    }
-    if ((GENERAL_VERBS as readonly string[]).includes(entry.name)) {
-      throw new Error(
-        `${at} 叫 "${entry.name}"：这个名字属于通用动词（arch-1.7 D7），由账本分派。` +
-          '素材再声明一次，就变成两条路写同一个属性组',
-      );
-    }
-    if (names.has(entry.name)) throw new Error(`${at} 与前面的能力重名："${entry.name}"`);
-    names.add(entry.name);
-
-    if (!Array.isArray(entry.writes) || entry.writes.length === 0) {
-      throw new Error(`${at} 的 writes 必须是非空数组：能力表就是"我能改哪几组"的声明`);
-    }
-    for (const group of entry.writes as unknown[]) {
-      if (!(ATTR_GROUPS as readonly unknown[]).includes(group)) {
-        throw new Error(
-          `${at} 的 writes 里有 ${String(group)}：属性组只有 ${ATTR_GROUPS.join(' / ')}（arch-1.7 D7）`,
-        );
-      }
-    }
-    if (entry.params !== undefined) assertPlainData(entry.params, `${at} 的 params`);
-  });
-}
-
 export function assertCodeExport(module: unknown, kind: string): CodeExport {
   const where = `原型 "${kind}" 的 code.js`;
 
   if (typeof module !== 'object' || module === null || Array.isArray(module)) {
-    throw new Error(`${where} 的默认导出必须是对象 { spec?, draw, measure?, actions?, inspect? }`);
+    throw new Error(`${where} 的默认导出必须是对象 { spec?, draw, measure?, properties?, bindings?, actions?, inspect? }`);
   }
 
   const exported = module as Record<string, unknown>;
   const extra = Object.keys(exported).filter((key) => !EXPORT_KEYS.has(key));
   if (extra.length > 0) {
     throw new Error(
-      `${where} 多出 ${extra.join(' / ')}：导出只许 spec · draw · measure · actions · inspect（H5）。` +
+      `${where} 多出 ${extra.join(' / ')}：导出只许 spec · draw · measure · properties · bindings · actions · inspect。` +
         '多一个键就说明有一份我们不知道的契约，宁可现在报错',
     );
   }
@@ -260,7 +221,9 @@ export function assertCodeExport(module: unknown, kind: string): CodeExport {
     }
   }
 
-  if (exported.actions !== undefined) assertCodeActions(exported.actions, where);
+  const properties = assertCodeProperties(exported.properties, where);
+  const bindings = assertCodeBindings(exported.bindings, where, properties);
+  const actions = assertCodeActions(exported.actions, where, properties);
 
   if (exported.inspect !== undefined) {
     const defaults =
@@ -270,7 +233,7 @@ export function assertCodeExport(module: unknown, kind: string): CodeExport {
     assertInspectorGroups(exported.inspect, where, defaults);
   }
 
-  return exported as unknown as CodeExport;
+  return { ...exported, properties, bindings, actions } as unknown as CodeExport;
 }
 
 
@@ -308,17 +271,25 @@ function mergeSpec(
 export function createCode(proto: Extract<Prototype, { engine: 'code' }>, module: unknown): Material {
   const exported = assertCodeExport(module, proto.kind);
   const defaults = (exported.spec ?? {}) as Readonly<Record<string, unknown>>;
-
-  const actions = (exported.actions ?? []).map((action) => ({
-    name: action.name,
-    writes: action.writes as Material['actions'][number]['writes'],
-    params: recordOf(Object.keys(action.params ?? {})),
-  }));
+  const properties: PropertyDefs = exported.properties ?? {};
+  const bindings: readonly PropertyBinding[] = exported.bindings ?? [];
+  const intrinsicActions: readonly ActionWrap[] = exported.actions ?? [];
+  const actions: readonly ActionWrap[] = [
+    ...intrinsicActions,
+    ...assertCustomActions(
+      proto.customActions ?? [],
+      `原型 "${proto.kind}" 的 proto.json`,
+      properties,
+      intrinsicActions,
+    ),
+  ];
   const inspect = exported.inspect === undefined ? undefined : assertInspectorGroups(exported.inspect, `原型 "${proto.kind}" 的 code.js`, defaults);
 
   return {
     kind: proto.kind,
     spec: recordOf(Object.keys(defaults)),
+    properties,
+    bindings,
     actions,
     ...(inspect === undefined ? {} : { inspect: () => inspect }),
     measure(view) {
@@ -340,7 +311,10 @@ export function createCode(proto: Extract<Prototype, { engine: 'code' }>, module
       if (rot !== 0) raster.rotate(rot * DEG);
       if (scale !== 1) raster.scale(scale);
       if (alpha !== 1) raster.alpha(alpha);
-      exported.draw(raster, local, spec, { time: view.time ?? 0 });
+      exported.draw(raster, local, spec, {
+        time: view.time ?? 0,
+        props: resolvePropertyDefaults(properties, view.props),
+      });
       raster.restore();
     },
   };

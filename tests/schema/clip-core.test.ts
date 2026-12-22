@@ -93,6 +93,36 @@ describe('ClipCoreSchema · 最小核心形状', () => {
     expect(ClipCoreSchema.safeParse(intrinsic(card({ fillTransparent: 'yes' }))).success).toBe(false);
   });
 
+  it('合法：动作块落在存在区间内；无 base 或旧 base 都接受；越界 / 重复 id / 同属性重叠拒绝', () => {
+    const block = {
+      id: 'act-1',
+      actionId: 'turn',
+      label: '翻转 90°',
+      at: 0.5,
+      dur: 1,
+      lockDur: false,
+      writes: ['yaw'],
+    };
+    const parsed = ClipCoreSchema.parse(clip({ instances: [instance({ actionBlocks: [block] })] }));
+    expect(parsed.instances[0]?.actionBlocks?.[0]).toEqual(block);
+    const legacy = ClipCoreSchema.parse(
+      clip({ instances: [instance({ actionBlocks: [{ ...block, base: { yaw: 0, pitch: 26 } }] })] }),
+    );
+    expect(legacy.instances[0]?.actionBlocks?.[0]?.base).toEqual({ yaw: 0, pitch: 26 });
+    const withBlocks = (actionBlocks: unknown) =>
+      ClipCoreSchema.safeParse(clip({ instances: [instance({ actionBlocks })] })).success;
+    expect(withBlocks([{ ...block, dur: 1.6 }])).toBe(false);
+    expect(withBlocks([block, { ...block, label: '重复 id' }])).toBe(false);
+    expect(withBlocks([{ ...block, writes: [] }])).toBe(false);
+    expect(withBlocks([{ ...block, writes: ['yaw', 'yaw'] }])).toBe(false);
+    expect(withBlocks([{ ...block, id: '' }])).toBe(false);
+    expect(withBlocks([{ ...block, extra: true }])).toBe(false);
+    const second = { ...block, id: 'act-2', actionId: 'turn-2', label: '第二段', at: 1.2, dur: 0.8 };
+    expect(withBlocks([block, second])).toBe(false);
+    expect(withBlocks([block, { ...second, writes: ['pitch'] }])).toBe(true);
+    expect(withBlocks([block, { ...second, at: 1.5, dur: 0.5 }])).toBe(true);
+  });
+
   it('拒绝关键帧越出存在时长', () => {
     const result = ClipCoreSchema.safeParse(
       clip({ instances: [instance({ motion: { base: { x: [{ t: 2.1, v: 0 }] } } })] }),

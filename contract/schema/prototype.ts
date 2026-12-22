@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { RelPathSchema } from './primitives.ts';
 import { FigProtoShape } from './fig.ts';
 import { assertFig } from './fig-assert.ts';
+import { CustomActionsSchema } from './custom-actions.ts';
 
 /**
  * 程序化原型（H5）：画法是一份工程里的脚本。
@@ -24,6 +25,8 @@ const CodeProtoShape = z
     file: RelPathSchema,
     /** 默认值在 code.js 里（change.log #012）。 */
     spec: z.object({}).strict().default({}),
+    /** 用户在绘画区定义的动作包装（纯数据，不写 code.js）；缺省视为空表，不往旧 proto.json 补字段。 */
+    customActions: CustomActionsSchema.optional(),
   })
   .strict();
 

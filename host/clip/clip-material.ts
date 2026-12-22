@@ -18,6 +18,7 @@ export interface CodeViewOptions {
   readonly rot?: number;
   readonly alpha?: number;
   readonly time?: number;
+  readonly props?: Readonly<Record<string, number>>;
 }
 
 export function codeViewOf(
@@ -42,6 +43,7 @@ export function codeViewOf(
     z: 0,
     spec: instance.spec ?? {},
     time: options.time ?? 0,
+    props: options.props ?? instance.props ?? {},
   };
 }
 
@@ -62,7 +64,14 @@ export function drawCodeMaterial(
   instance: ClipInstance,
   protoKind: string,
   box: Box,
-  placement: { readonly at: { readonly x: number; readonly y: number }; readonly scale: number; readonly rot: number; readonly alpha: number; readonly time: number },
+  placement: {
+    readonly at: { readonly x: number; readonly y: number };
+    readonly scale: number;
+    readonly rot: number;
+    readonly alpha: number;
+    readonly time: number;
+    readonly props?: Readonly<Record<string, number>>;
+  },
 ): void {
   const view = codeViewOf(instance, protoKind, { box, ...placement });
   raster.save();

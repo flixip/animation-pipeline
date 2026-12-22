@@ -32,12 +32,12 @@ export function PaintAssets({
             onKeyDown={(event) => {
               if (event.key === 'Enter') onPick(proto.kind);
             }}
-            title={`${proto.kind} · ${proto.engine === 'fig' ? `${proto.parts.length} 部件` : proto.engine}（单击进入图层，双击重命名）`}
+            title={`${proto.kind} · ${proto.engine === 'fig' ? `${proto.parts.length} 部件` : proto.engine}（${proto.engine === 'code' ? '单击选中，在右栏调属性 / 动作' : '单击进入图层'}，双击重命名）`}
           >
             <span className="dot" style={{ background: proto.engine === 'fig' ? '#5b7fae' : '#8f7fc0' }} />
             <span className="asset-name">{proto.kind}</span>
             <span className="tag">{proto.engine === 'fig' ? `${proto.parts.length}p` : proto.engine}</span>
-            <span className="asset-chev" aria-hidden="true">›</span>
+            {proto.engine === 'code' ? null : <span className="asset-chev" aria-hidden="true">›</span>}
           </div>
         ))}
         {count === 0 ? <p className="note">这个工程还没有素材</p> : null}

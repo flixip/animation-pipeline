@@ -1,9 +1,5 @@
 // CLIPLAB 的会话胶水（dev only）：把 `window.CLIPLAB` 接到 ClipShell 当前这一份状态 / useClip 写盘链上。
-//
-// 关键约定：
-//   - 每次渲染重建 lab 对象并重新 expose，所有方法都从 `liveRef.current` 取最新会话状态，连续调用不拿旧闭包；
-//   - 写操作先清预览层（clipPreview / projectPreview / pending / cameraPending），再 `session.commit` 并 **等落盘回执**；
-//   - 写失败 / 校验失败返回 `{ ok: false, error }`，不写半截状态；成功 = 一次提交 = 一步撤销（writer .bak）。
+// 缓存约定：每次渲染重建 lab 对象并重新 expose，所有方法都从 `liveRef.current` 取最新状态；写操作等真实落盘回执，失败不写半截。
 import { useEffect, useRef } from 'react';
 import type { ClipCore, ClipInstance, CoreEase, CoreTransform } from '../../../contract/schema/clip-core.ts';
 import { DEFAULT_FPS } from '../../../contract/schema/project.ts';
@@ -64,6 +60,7 @@ import { clearClipLab, exposeClipLab } from '../clip-lab.ts';
 import { addLabCard, addLabInstance, addLabText, moveLabBlock } from '../lab/clip-lab-edit.ts';
 import { frameSnapshot, instancesSnapshot, materialsSnapshot, timelineSnapshot } from '../lab/clip-lab-snapshot.ts';
 import { searchClips } from '../clip-search.ts';
+import { createAudioLabOps } from '../lab/clip-lab-audio.ts';
 
 const EPS = 1e-6;
 const EASES: readonly CoreEase[] = ['linear', 'inOut', 'hold'];
@@ -108,6 +105,9 @@ export interface ClipLabContext {
   readonly error: string | null;
   readonly problem: string | null;
   readonly t: number;
+  readonly filmT: number;
+  readonly selectedAudio: { readonly scope: 'main' | 'clip'; readonly id: string } | null;
+  readonly selectAudio: (scope: 'main' | 'clip', id: string | null) => void;
   readonly playing: boolean;
   readonly selectedId: string | null;
   readonly selectedBoneId: string | null;
@@ -213,7 +213,6 @@ export function useClipLab(ctx: ClipLabContext): void {
     lastProjectProp.current = ctx.project;
     projectRef.current = ctx.project;
   }
-
   /** 清掉所有未落盘预览层，再提交并等真实写盘回执。 */
   const commitNext = async (next: ClipCore, base: ClipCore, note: string): Promise<ClipLabMutation> => {
     if (next === base) return { ok: true, changed: false };
@@ -295,6 +294,7 @@ export function useClipLab(ctx: ClipLabContext): void {
   });
 
   const lab: ClipLab = {
+    ...createAudioLabOps({ live: () => liveRef.current, project: () => projectRef.current, withClipEdit, withProjectEdit }),
     // ── 只读 ──────────────────────────────────────────────────────────────
     state: (): ClipLabState => {
       const c = liveRef.current;

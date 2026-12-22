@@ -8,7 +8,7 @@
 import type { Box, Material, Raster, World } from '../../contract/types.ts';
 import round4 from '../round.ts';
 import type { FigProto, Part } from '../../contract/schema/fig.ts';
-import { FigSpecSchema, PoseParamsSchema } from '../../contract/schema/fig.ts';
+import { FigSpecSchema } from '../../contract/schema/fig.ts';
 import { isLayerEdit, layerEditOf, layerIdOf, layersOf, orderedPartsOf } from './layers.ts';
 
 // 骨链解算（DEG / Pose / Frame / framesOf / 取帧）在 fig-frames.ts：与"部件怎么画"分开读。
@@ -344,12 +344,10 @@ export function createFig(proto: FigProto): Material {
   return {
     kind: proto.kind,
     spec: FigSpecSchema,
-    // 能力表由结构派生（C4/D5）：一根骨一条 pose，作者手写不出来别的。
-    actions: proto.bones.map((bone) => ({
-      name: `pose:${bone.id}`,
-      writes: ['structure'] as const,
-      params: PoseParamsSchema,
-    })),
+    // 几何素材没有连续属性 / 事件绑定 / 连续动作包装；骨姿态走实例 pose 轨道。
+    properties: {},
+    bindings: [],
+    actions: [],
     measure(view) {
       const box = measureFig(proto, view.structure);
       const scale = view.scale ?? 1;

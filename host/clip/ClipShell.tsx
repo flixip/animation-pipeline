@@ -9,7 +9,6 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { ClipCore } from '../../contract/schema/clip-core.ts';
 import type { Project } from '../../contract/schema/project.ts';
 import type { Prototype } from '../../contract/schema/prototype.ts';
-import { coreKeyTimes } from '../../contract/core-motion.ts';
 import { CoreEditError } from '../app/core-edit.ts';
 import type { WriterTarget } from '../store/dispatch.ts';
 import { readStorage, writeStorage } from '../store/storage.ts';
@@ -31,6 +30,7 @@ import {
 import { localTimeOf, pinPoseKey } from './clip-pose.ts';
 import type { PendingPose } from './clip-pose.ts';
 import { alignCameraKeyToBeat, alignPoseKeyToBeat } from './clip-beat.ts';
+import { alignClipAudioToBeats } from './audio-beat.ts';
 import { beatLoopRanges, beatTimesOf, loopBeatTimesOf } from '../../runtime/beat.ts';
 import { clipBeatTimelineOf, clipStartOf } from './clip-playback.ts';
 import { rightPanelOf } from './clip-selection.ts';
@@ -45,14 +45,16 @@ import { useClipProjectWrites, useClipUndoStack } from './useClipUndoBridge.ts';
 import { useClipFilm } from './hooks/useClipFilm.ts';
 import { buildFilmTimeline, filmFrameAt } from '../../runtime/film.ts';
 import { useClipLab } from './hooks/useClipLab.ts';
-import { useClipMaterials } from './hooks/useClipMaterials.ts';
+import { useCodeMaterials } from '../hooks/useCodeMaterials.ts';
 import { ClipStage } from './ClipStage.tsx';
 import type { StageFocus } from './ClipStage.tsx';
 import { ClipFilmStage } from '../components/clip/ClipFilmStage.tsx';
 import { ClipTimeline } from './ClipTimeline.tsx';
 import { ClipMainAxis } from './ClipMainAxis.tsx';
 import type { GlobalTimelineViewState } from './GlobalTimeline.tsx';
-import type { ClipMeta } from './ClipMainAxis.tsx';
+import { clipMetaOf, sameClipMeta, type ClipMeta } from './clip-meta.ts';
+import { useClipDurationCommit } from './useClipDurationCommit.ts';
+import { TL_DEFAULT, useTimelineDockResize } from './useTimelineDockResize.ts';
 import { ClipInspector } from './ClipInspector.tsx';
 import { CameraInspector } from './CameraInspector.tsx';
 import { ClipPanel } from './ClipPanel.tsx';
@@ -61,6 +63,8 @@ import { AudioInspector } from '../components/clip/AudioInspector.tsx';
 import { ClipBuiltinMaterials, ClipOtherMaterials } from './ClipMaterialLists.tsx';
 import { useClipAudioEdit } from './useClipAudioEdit.ts';
 import { useClipAudioSelection } from './useClipAudioSelection.ts';
+import { useClipFrameSelection } from './useClipFrameSelection.ts';
+import { ClipToast, useClipToast } from './ClipToast.tsx';
 
 export interface ClipShellProps {
   readonly project: Project;
@@ -78,12 +82,8 @@ const LEFT_MIN = 140;
 const LEFT_MAX = 360;
 const RIGHT_MIN = 190;
 const RIGHT_MAX = 460;
-const TL_PREFS_KEY = 'anim.clip.timeline.v1';
 const AUTO_KEY_PREF_KEY = 'anim.clip.autokey.v1';
 const AUTO_IK_PREF_KEY = 'anim.clip.autoik.v1';
-const TL_DEFAULT = 214;
-const TL_MIN = 140;
-const TL_MAX = 620;
 
 interface SidePrefs {
   readonly leftOpen: boolean;
@@ -101,13 +101,6 @@ function readAutoKey(): boolean {
 function readAutoIk(): boolean {
   const raw = readStorage(AUTO_IK_PREF_KEY);
   return raw === null ? true : raw === '1';
-}
-
-function readTimelineHeight(): number {
-  const raw = readStorage(TL_PREFS_KEY);
-  if (raw === null) return TL_DEFAULT;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? Math.round(sideClamp(parsed, TL_MIN, TL_MAX)) : TL_DEFAULT;
 }
 
 function readSidePrefs(): SidePrefs {
@@ -134,14 +127,12 @@ function readSidePrefs(): SidePrefs {
 }
 
 export function ClipShell({ project, prototypes, target, hashes, onProjectChange, onReloadScene }: ClipShellProps) {
-  const procMaterials = useClipMaterials(prototypes, target);
+  const procMaterials = useCodeMaterials(prototypes, target);
   const [file, setFile] = useState<string | null>(project.clips[0]?.file ?? null);
   const [axis, setAxis] = useState<'main' | 'clip'>('clip');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** 画布 / 右栏骨姿态区当前选中的骨 id；只在选中带骨实例时有意义，换实例清空。 */
   const [selectedBoneId, setSelectedBoneId] = useState<string | null>(null);
-  /** 选中的关键帧（相对选中实例出生时刻的局部秒）；换实例 / 点空白就清空。 */
-  const [selectedKey, setSelectedKey] = useState<number | null>(null);
   /** 未落帧的预览姿态：没有关键帧时拖画布 / 改数值落在这里，点「打关键帧」才写盘。 */
   const [pending, setPending] = useState<PendingPose | null>(null);
   /** 镜头选中：右栏切到镜头面板；与实例选中互斥。 */
@@ -161,24 +152,20 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
   const [selectedBeatAt, setSelectedBeatAt] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const toast = useClipToast();
   const [initialSide] = useState(readSidePrefs);
   const [leftOpen, setLeftOpen] = useState(initialSide.leftOpen);
   const [rightOpen, setRightOpen] = useState(initialSide.rightOpen);
   const [leftW, setLeftW] = useState(initialSide.leftW);
   const [rightW, setRightW] = useState(initialSide.rightW);
   const [resizingSide, setResizingSide] = useState(false);
-  const [timelineH, setTimelineH] = useState(readTimelineHeight);
-  const [resizingTimeline, setResizingTimeline] = useState(false);
   /** 自动落帧：勾选后拖画布 / 改数值 / 拖镜头时，当前时刻没帧就自动写一颗关键帧，不再只留未落帧预览。 */
   const [autoKey, setAutoKey] = useState(readAutoKey);
   /** 自动 IK：画布上拖骨链末端时沿单链自动成链解算；关闭后拖骨只做 FK。默认开。 */
   const [autoIk, setAutoIk] = useState(readAutoIk);
   const mainRef = useRef<HTMLDivElement | null>(null);
-  const tlDragRef = useRef<{
-    readonly startY: number;
-    readonly startH: number;
-    readonly maxH: number;
-  } | null>(null);
+  const { timelineH, setTimelineH, resizingTimeline, onTlResizeDown, onTlResizeMove, onTlResizeUp } =
+    useTimelineDockResize(mainRef);
   const sideDragRef = useRef<{
     readonly side: 'left' | 'right';
     readonly startX: number;
@@ -193,6 +180,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
   const undo = useClipUndoStack();
   const { undoNotice, recordClipWrite } = undo;
   const session = useClip(target, file, recordClipWrite);
+  const commitClipDuration = useClipDurationCommit(session);
   const clip = session.clip;
   const clipRef = useRef(clip);
   clipRef.current = clip;
@@ -202,6 +190,9 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
   const [clipPreview, setClipPreview] = useState<ClipCore | null>(null);
   const [projectPreview, setProjectPreview] = useState<Project | null>(null);
   const projectPreviewVersion = useRef(0);
+  const shownClip = clipPreview ?? clip;
+  const selected = shownClip?.instances.find((instance) => instance.id === selectedId) ?? null;
+  const { selectedKey, selectedKeys, setSelectedKey, selectKeys, toggleSelectedKey } = useClipFrameSelection(selected);
   const { saveProject, postProject, deleteSelectedBeat, undoLastAction } = useClipProjectWrites({
     project,
     hashes,
@@ -221,7 +212,6 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       setProblem,
     },
   });
-  const shownClip = clipPreview ?? clip;
   const shownProject = projectPreview ?? project;
   const clearOtherSelection = useCallback((): void => {
     setSelectedBeatAt(null); setSelectedId(null); setSelectedKey(null); setCameraSelected(false);
@@ -306,37 +296,6 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     writeStorage(SIDE_PREFS_KEY, JSON.stringify({ leftOpen, rightOpen, leftW, rightW }));
   }, [leftOpen, rightOpen, leftW, rightW]);
 
-  // 时间轴高度同样记住；拖顶部边往上变高、往下变矮，双击恢复默认。
-  useEffect(() => {
-    writeStorage(TL_PREFS_KEY, String(timelineH));
-  }, [timelineH]);
-
-  const onTlResizeDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const avail = (mainRef.current?.clientHeight ?? 720) - 140;
-    const maxH = Math.max(TL_MIN, Math.min(TL_MAX, avail));
-    tlDragRef.current = { startY: event.clientY, startH: timelineH, maxH };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    setResizingTimeline(true);
-  };
-  const onTlResizeMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const drag = tlDragRef.current;
-    if (drag === null) return;
-    const raw = drag.startH - (event.clientY - drag.startY);
-    setTimelineH(Math.round(sideClamp(raw, TL_MIN, drag.maxH)));
-  };
-  const onTlResizeUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (tlDragRef.current === null) return;
-    tlDragRef.current = null;
-    try {
-      event.currentTarget.releasePointerCapture?.(event.pointerId);
-    } catch {
-      /* 指针已经丢了 */
-    }
-    setResizingTimeline(false);
-  };
-
   const onSidePointerDown = (side: 'left' | 'right') => (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -392,7 +351,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     clearAudio();
   }, [project.clips, file]);
 
-  // 主轴：把还没缓存的片段的时长 / 转场读出来（只读 /doc，不碰剪辑会话）。
+  // 主轴：把还没缓存的片段的时长 / 转场 / 有效时长 / 最短可缩短时长读出来（只读 /doc，不碰剪辑会话）。
   useEffect(() => {
     if (target === null) return;
     let alive = true;
@@ -401,11 +360,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       readClipDoc(target, entry.file)
         .then((loaded) => {
           if (!alive) return;
-          const info: ClipMeta =
-            loaded.clip.transitionIn === undefined
-              ? { duration: loaded.clip.duration }
-              : { duration: loaded.clip.duration, transitionIn: loaded.clip.transitionIn };
-          setMeta((prev) => ({ ...prev, [entry.file]: info }));
+          setMeta((prev) => ({ ...prev, [entry.file]: clipMetaOf(loaded.clip) }));
         })
         .catch(() => {
           if (!alive) return;
@@ -451,30 +406,29 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     });
   }, [t, clip]);
 
-  // 当前编辑中的片段实时回写主轴缓存（时长拖长 / 转场改动立刻反映在主轴上）。
-  // 换片段首帧 session 里可能还是旧段 clip，必须核对 session.file 再写，免得把旧段时长盖到新段头上。
+  // 当前编辑中的片段实时回写主轴缓存（时长 / 转场 / 有效时长变化立刻反映在主轴上）。
+  // 换片段首帧 session 里可能还是旧段 clip，必须核对 session.file 再写，免得把旧段数据盖到新段头上。
   useEffect(() => {
     if (clip === null || file === null || session.file !== file) return;
     setMeta((prev) => {
       const old = prev[file];
-      const same =
-        old !== undefined &&
-        old.duration === clip.duration &&
-        old.transitionIn?.kind === clip.transitionIn?.kind &&
-        old.transitionIn?.dur === clip.transitionIn?.dur;
-      if (same) return prev;
-      const next: ClipMeta =
-        clip.transitionIn === undefined
-          ? { duration: clip.duration }
-          : { duration: clip.duration, transitionIn: clip.transitionIn };
-      return { ...prev, [file]: next };
+      const next: ClipMeta = clipMetaOf(clip);
+      return old !== undefined && sameClipMeta(old, next) ? prev : { ...prev, [file]: next };
     });
   }, [clip, file, session.file]);
 
-  /** 该文件在成片时间轴上的起点秒数（全片未加载时先返回 0）。 */
+  /** 该文件在成片时间轴上的起点秒数（全片未加载时按已缓存的时长累计）。 */
   const startOfClip = useCallback(
-    (nextFile: string | null): number => clipStartOf(filmClips, project.clips, nextFile),
-    [filmClips, project.clips],
+    (nextFile: string | null): number => {
+      if (filmClips !== null || nextFile === null) return clipStartOf(filmClips, project.clips, nextFile);
+      let start = 0;
+      for (const entry of project.clips) {
+        if (entry.file === nextFile) return start;
+        start += meta[entry.file]?.duration ?? 0;
+      }
+      return 0;
+    },
+    [filmClips, project.clips, meta],
   );
 
   /** 当前片段范围内的拍点 / 循环拍点 / 循环区间（clip 局部绝对秒）。 */
@@ -511,9 +465,12 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     filmLoopRanges,
   });
 
-  // 试听：片段内轴只播子轨；主轴成片播主轨 + 各段子轨（混音）；暂停 / 卸载自动停。
+  // 试听：片段内轴播主轨 BGM（按片段全局起点）+ 本段子轨；主轴成片播主轨 + 各段子轨（混音）；暂停 / 卸载自动停。
   const filmAudioClips = (filmClips ?? []).filter((item): item is ClipCore => item !== null);
-  useAudioPlayback({ axis, clip: shownClip, project: shownProject, clips: filmAudioClips, t, filmT, playing, filmPlaying, target });
+  useAudioPlayback({
+    axis, clip: shownClip, clipStart: startOfClip(file), project: shownProject, clips: filmAudioClips,
+    t, filmT, playing, filmPlaying, target,
+  });
 
   /** 逐拍动作给全局快捷键 effect 用的稳定入口。 */
   const stepActionRef = useRef<() => void>(() => {});
@@ -552,10 +509,6 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     deleteSelection: audioEdit.deleteSelectionAny,
   });
 
-  const selected = useMemo(
-    () => shownClip?.instances.find((instance) => instance.id === selectedId) ?? null,
-    [shownClip, selectedId],
-  );
   const prototypeByKind = useMemo(() => new Map(prototypes.map((proto) => [proto.kind, proto] as const)), [prototypes]);
   const selectedPrototype = useMemo(
     () => (selected === null ? undefined : prototypeByKind.get(selected.proto)),
@@ -626,14 +579,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     }
   }, []);
 
-  // 选中的关键帧必须真的存在（删帧 / 重读 / 撤销之后旧时刻可能已经没了）。
-  useEffect(() => {
-    if (selectedKey === null) return;
-    if (selected === null || !coreKeyTimes(selected).some((key) => Math.abs(key - selectedKey) <= 1e-6)) {
-      setSelectedKey(null);
-    }
-  }, [selected, selectedKey]);
-
+  
   // 选中的拍点必须真的还在（删拍点 / 清空 / 重读工程之后旧时刻可能没了）。
   useEffect(() => {
     if (selectedBeatAt === null) return;
@@ -669,6 +615,19 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     }
   }, [clip, cameraSelected, selectedCameraKey, selected, selectedKey, clipBeatTimes, session]);
 
+  /** 子轨音频一键对拍：本段所有音频起点 → 最近拍点（0.5s 内），一次提交可撤销。 */
+  const alignClipAudioToBeat = useCallback((): void => {
+    if (clip === null) return;
+    try {
+      const result = alignClipAudioToBeats(clip, clipBeatTimes);
+      if (result.changed) session.commit(result.clip, `子轨音频对齐拍点（${result.moved} 块）`);
+      setProblem(null);
+    } catch (error) {
+      if (!(error instanceof CoreEditError)) throw error;
+      setProblem(error.message);
+    }
+  }, [clip, clipBeatTimes, session]);
+
   /** 进入某一段的片段内轴（左栏点片段 / 主轴进入 / 新建片段）。 */
   const enterClip = useCallback(
     (nextFile: string): void => {
@@ -691,15 +650,17 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     [file, requestFocus, clearClipStep, stopFilmPlay],
   );
 
-  /** 在主轴里点一段 / 点 ⋈：切到这一段看属性，并把成片预览定位到该段起点，但不离开主轴。 */
+  /** 在主轴里点一段 / 点 ⋈：切到这一段看属性，并把成片预览定位到该段起点，但不离开主轴；点当前段也清掉音频/实例/镜头选中回到片段面板。 */
   const pickClip = useCallback(
-    (nextFile: string): void => {
-      if (nextFile === file) return;
-      setFile(nextFile);
-      setT(0);
-      clearClipStep();
-      stopFilmPlay();
-      setFilmT(startOfClip(nextFile));
+    (nextFile: string, keepPlayhead = false): void => {
+      if (nextFile !== file) {
+        setFile(nextFile);
+        setT(0);
+        clearClipStep();
+        stopFilmPlay();
+        if (!keepPlayhead) setFilmT(startOfClip(nextFile));
+      }
+      setSelectedBeatAt(null);
       setSelectedId(null);
       setSelectedKey(null);
       setCameraSelected(false);
@@ -708,6 +669,14 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
       clearAudio();
     },
     [file, startOfClip, clearClipStep, stopFilmPlay],
+  );
+  /** 主轴拖片段右缘松手：切到该片段（不跳播放头）再提交时长，写盘与撤销都落在这一段。 */
+  const commitMainClipDuration = useCallback(
+    (nextFile: string, nextDur: number, note: string): Promise<void> => {
+      pickClip(nextFile, true);
+      return commitClipDuration(nextFile, nextDur, note);
+    },
+    [pickClip, commitClipDuration],
   );
 
   const backToMain = useCallback((): void => {
@@ -924,6 +893,9 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     error: session.error,
     problem,
     t,
+    filmT,
+    selectedAudio,
+    selectAudio,
     playing,
     selectedId,
     selectedBoneId,
@@ -1226,6 +1198,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
                     selectedAudioId={selectedAudio?.scope === 'main' ? selectedAudio.id : null}
                     onSelectAudio={(id) => selectAudio('main', id)}
                     timelineViewRef={mainTimelineViewRef}
+                    onCommitClipDuration={commitMainClipDuration}
                   />
                 ) : shownClip === null ? null : (
                   <ClipTimeline
@@ -1235,9 +1208,13 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
                     selectedAudioId={selectedAudio?.scope === 'clip' ? selectedAudio.id : null}
                     onSelectAudio={(id) => selectAudio('clip', id)}
                     selectedKey={selectedKey}
+                    selectedKeys={selectedKeys}
                     playing={playing}
                     onSelect={(id) => selectInstance(id)}
                     onSelectKey={setSelectedKey}
+                    onSelectKeys={selectKeys}
+                    onToggleKey={toggleSelectedKey}
+                    onNotify={toast.show}
                     onSeek={seekClip}
                     onPreview={session.preview}
                     onCommit={commitClip}
@@ -1251,6 +1228,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
                     loopBeatTimes={clipLoopStarts}
                     loopRanges={clipLoopRanges}
                     onAlignBeat={alignSelectedKeyToBeat}
+                    onAlignAudioBeat={alignClipAudioToBeat}
                     pinLabel={cameraPinned ? '◆ 打镜头帧' : '◆ 打关键帧'}
                     pinDisabled={cameraPinned ? clip === null : clip === null || selected === null || !selectedInside}
                     pinPending={cameraPinned ? cameraPinPending : pendingForSelected}
@@ -1354,8 +1332,10 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
             onSelectBone={setSelectedBoneId}
             material={selectedPrototype?.engine === 'code' ? (procMaterials.materials.get(selectedPrototype.kind) ?? null) : null}
             materialError={selectedPrototype?.engine === 'code' ? (procMaterials.errors.get(selectedPrototype.kind) ?? null) : null}
+            fps={shownProject.fps ?? 30}
             onCollapse={toggleRight}
             onFocusCamera={focusCameraOnSelected}
+            onNotify={toast.show}
           />
         )}
         {rightOpen ? (
@@ -1369,6 +1349,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
           />
         ) : null}
       </div>
+      <ClipToast toast={toast} />
     </div>
   );
 }

@@ -4,16 +4,28 @@ import type { CoreAudioBlock } from '../../contract/schema/audio.ts';
 import type { AudioGeometry } from './audio-base.ts';
 import { audioGeometryOf } from './audio-read.ts';
 import { moveAudioGeometry, resizeAudioGeometry } from './audio-geometry.ts';
+import { snapAudioStart } from './audio-beat.ts';
 
 export type AudioDragMode = 'move' | 'left' | 'right';
 
 export interface AudioDragHooks {
   readonly pps: number;
+  /** 拍点（主轨 = 全局秒，子轨 = clip 内局部秒）；给定时拖块身 / 左裁切在 6px 内吸附起点。 */
+  readonly beats?: readonly number[];
+  readonly snapPx?: number;
   readonly onSelect: () => void;
   readonly onMove: (geometry: AudioGeometry) => void;
   readonly onCommit: (mode: AudioDragMode, geometry: AudioGeometry) => void;
   readonly onDone: () => void;
   readonly onError: (message: string | null) => void;
+}
+
+/** 拖块身 / 左端改起点时：把原始位移换成吸附到最近拍点后的位移（右端只改时长，不吸起点）。 */
+function snappedDelta(start: AudioGeometry, mode: AudioDragMode, delta: number, hooks: AudioDragHooks): number {
+  if (mode === 'right' || hooks.beats === undefined || hooks.beats.length === 0) return delta;
+  const rawAt = Math.max(0, start.at + delta);
+  const snapped = snapAudioStart(rawAt, hooks.beats, hooks.pps, hooks.snapPx);
+  return snapped === null ? delta : snapped - start.at;
 }
 
 export interface AudioDragSession {
@@ -42,7 +54,7 @@ export function beginAudioDrag(
     const dx = ev.clientX - startX;
     if (!moved && Math.abs(dx) < 2) return;
     moved = true;
-    const delta = dx / Math.max(hooks.pps, 1e-6);
+    const delta = snappedDelta(start, mode, dx / Math.max(hooks.pps, 1e-6), hooks);
     current = mode === 'move' ? moveAudioGeometry(start, delta) : resizeAudioGeometry(block, start, mode, delta);
     hooks.onMove(current);
   };

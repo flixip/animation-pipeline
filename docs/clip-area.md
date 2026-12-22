@@ -55,7 +55,8 @@ ClipCore = {
 - `pose?: Record<boneId, number>`：无骨轨道时的静态骨增量角（0 = 静息）。
 - `motion?: { base?: { x?, y?, rot?, scale? }, bones?: Record<boneId, TrackKey[]> }`：**按通道存关键帧**，`TrackKey = { t, v, ease? }`，`t` 是**相对存在起点的局部秒**，范围 `[0, existence.dur]` 且严格递增。`ease` 写在段起点帧上，作用于到下一帧：`linear`（缺省）/ `inOut`（smoothstep）/ `hold`（定格）。第一帧前保持首帧，末帧后保持末帧；基础变换与骨姿态互不覆盖，合成顺序为「基础变换 × 骨姿态」。
 - `spec?`：程序化素材（`engine: 'code'`）实例参数，缺省回落素材声明默认值。
-- 实例 `id` 在片段内唯一；存在块结束与所有关键帧、镜头帧必须落在 `[0, duration]`；片段时长缩短不能截断任何实例，也不能短于出口渐出 / 入口转场。
+- `props?` / `propTracks?` / `actionBlocks?`（程序化实例控制面试点）：`props` 是连续属性静态底值；`propTracks[id]` 是按局部秒（相对存在起点）的数值轨道；`actionBlocks` 是已落帧动作关键帧的可视分组 `{ id, actionId, label, at, dur, lockDur?, writes, base? }`（`at+dur <= existence.dur`、id 唯一，`base` 仅旧数据兼容、新加动作不写）；`frameLocks?` 是锁帧对 `{ a, b }[]`（局部秒、`a < b`、两端都必须落在 `coreKeyTimes(instance)` 且不超过 `existence.dur`，由 `contract/schema/clip-frame-lock.ts` 校验），表示两帧间隔固定、拖动任一端时连通锁帧簇整体平移。**全局帧口径（2026-12-23 统一）**：一帧 = 某一时刻实例的完整状态快照（基础四路 + 全部已知骨 + 全部属性）；手动打帧直接记录所有状态、不需要先选线；动作起止算普通帧，加动作 = 落动作键 + 在起止时刻补齐全状态帧。`contract/core-motion.ts::coreKeyTimes` 统一给出全局帧集合（基础/骨姿态键 + 动作起止帧 + 块外未落在动作写入区间内部的手动属性键）；动作块内（严格在 `(at, at+dur)` 中）的 30fps 采样键不另算帧。拖帧 / 删帧统一由 `host/app/frame-move.ts::moveFrame / removeFrame` 处理（锁帧簇算法在 `host/app/core-frame-locks.ts`）：拖单帧时动作起止帧保持另一端固定、按比例伸缩动作区间并映射块内属性键（`lockDur` 拒绝改时长）；锁帧簇整体平移且间隔固定，若簇同时移动动作起止两端（时长不变）则 `lockDur` 也允许整段平移；撞邻帧 / 越界拒绝。删动作起止帧连带删该动作块及区间键并清理相关 `frameLocks`，另一端帧保留为普通帧；`moveCoreActionBlock / resizeCoreActionBlock` 独立手柄 API 已移除。**加动作的自动缩帧**：`bakeCoreAction` 目标区间超出 `existence.dur` 时，未锁（`action.lockDur` / 已有块 `lockDur` / 已有起止帧被 `frameLocks` 锁住均不算锁）自动缩到剩余可用时长（不足 `MIN_DUR=0.1s` 才报错）；已锁则抛错拒绝自动缩帧，由右下 toast 提示原因。同实例子集合 `writes` 有交集的动作块不能时间重叠（互斥，首尾相接允许）；写不同属性可同时存在，由 `contract/prop-lanes.ts::layoutPropActionLanes` 排到第 3、第 4…条并行动作带。
+- 实例 `id` 在片段内唯一；存在块结束与所有关键帧、镜头帧必须落在 `[0, duration]`；片段时长缩短不能截断任何实例，也不能短于子轨音频、最后镜头帧、出口渐出入口时长（下限见 §3.1「有效时长与拖拽缩短」）。
 
 ### 2.3 固有素材
 
@@ -80,12 +81,19 @@ ClipCore = {
 - **时间轨**（默认，全局编辑主视图）：`GlobalTimeline` 严格线性 `x = t * pps`，左侧 40px 标签列只有两行：
   - **时间行**（高 34px）：上半 20px 刻度，下半 14px 叠放橙色拍点菱形（不单独设节拍行/轨）。点/拖刻度 seek，双击刻度空白加拍点；点拍点选中并定位，拖拍点改时间（6px 内吸附片段边界 / 入口转场结束点）；命中区**只认菱形本体**，菱形上方刻度文字区和按钮盒四角不抢拍点事件。
   - **片段行**：紧凑蓝块（已播进度填充），单击选中、双击进入片段内轴；带入口转场的后段左缘叠 16×16 `⋈` 转场按钮。
-  - 播放头竖线贯穿两行；Ctrl+滚轮以指针为锚缩放，普通滚轮竖转横；工具行有「＋ 在播放头加拍点」与缩小/适配/放大。视图缩放 `pps`、适配态与滚动位置在从片段内轴/总览返回后保持上一次位置；点「适配」才重置。
-- **总览**：`ClipAxisBlock` 大块 + 首帧缩略图（块高 128，宽 `max(duration*pps, 228)`，228 保底即 16:9 同 PPT 缩略图比例；视口可见 4–5 块），块内显示 `本地/总时长` + 进度光条 + 边界光线；**不渲染拍点/节拍轨**。点缝上方形转场按钮编辑入口转场；顶栏节拍 chip 在总览里是按钮，点击切回时间轨编辑拍点。注意总览块里显示的 `xx/xxs` 是对应段的 `filmT` 本地时间，不是相机镜头。
+  - **有效时长与拖拽缩短**：`clipEffectiveEnd(clip)` = 所有 `existence.at + existence.dur` 的最大值（空片段 0）；最短可缩时长 `clipMinDuration(clip)` = `max(0.1, 有效时长, 子轨音频 at+dur, 最后镜头帧 t, fade 出口 dur)`（`host/clip/clip-meta.ts`，纯函数）。主轴片段块右缘有 11px 拖拽手柄（`clip-gtl-clip-trim`，`useClipTrim`）：拖动只改本地预览不写盘，开始拖即退出自动适配并冻结 pps；拖到下限再往左夹在下限并显示 `该clip已无法缩短`，松手提交一次（进入统一撤销栈，`Ctrl+Z` 整步撤回）；预览会保留到提交 Promise 完成（`session.commit` 落盘）再清，跨段拖也等目标段加载+提交后才撤预览，避免松手闪回旧长度。`.clip-gtl-clip:hover` 只改背景/边框并抬 `z-index`（不用 `filter` 避免生成 stacking context 导致手柄与相邻片段层级抖动闪动）；拖动中片段 `z-index:6`。拖非当前片段松手会选中该段但不跳播放头（`pickClip(file, true)`），若会话尚未加载到目标段则排队等加载完再提交（`useClipDurationCommit`）。右栏片段时长输入框 `min=clipMinDuration` 并显示 `s · 有效 xx.xxs`；手输越界仍显示原有详细校验错误。总览视图暂不支持拖时长。
+  - 播放头竖线贯穿两行；Ctrl+滚轮以指针为锚缩放，普通滚轮竖转横；工具行有「＋ 在播放头加拍点」与缩小/适配/放大。视图缩放 `pps`、适配态与滚动位置在从片段内轴/总览返回后保持上一次位置；点「适配」才重置。顶部常驻操作文案收成 `?` help 徽标（`clip-gtl-help`，悬停 title 显示全文）；点主轴片段（含当前段）都会清空音频/实例/镜头/拍点选中并切回片段面板（`pickClip` 不再因同文件提前 return）。
+  - **适配规则**：`fitTimelinePps`（`host/clip/timeline-fit.ts`）先按整段塞进视口算 `viewportW/duration`，再用非音频片段块的平均时长算保底 `minBlockPx(72) / avg(blockDurs)`，取两者较大值并夹在 `[MIN_PPS, MAX_PPS]`。块多/长音频把整段压到平均块宽不足 72px 时不再硬塞，停在块宽下限，从时间 0 左端起始按当前缩放排布，右侧溢出横向滚动（滚轮竖向转横向，`host/clip/timeline-wheel.ts` 与片段内轴共用）。
+  - **音频轨与对拍**：主轴主轨音频在片段行下方独立音频行（`GlobalAudioLane`，块 `clip-gtl-audio`），覆盖子 clip 时子轨不重复显示；子轨音频在片段内轴最下方（`ClipAudioLane`，块 `clip-tl-audio`），由 `AudioBlockView` 渲染（30px 高）。拖块体 / 左端裁切在 6px 内吸附拍点，右端裁切只改时长不吸起点（`host/clip/audio-lane-drag.ts`、`useAudioLaneDrag`）；对齐只改起点 `at`。工具行「音频对拍」（主轴 `clip-gtl-audio-align-beat`，片段内轴 `clip-audio-align-beat`）在 0.5s 容差内一键把音频起点对齐最近拍点（`host/clip/audio-beat.ts`：`snapAudioStart / alignAudioStarts / alignMainAudioToBeats / alignClipAudioToBeats`），子轨对齐越界自动延长 `clip.duration`。
+- **总览**：`ClipAxisBlock` 大块 + 首帧缩略图（**卡片固定 228×128 = 16:9**，对齐 PPT 页缩略图；不再按时长比例横向拉长长片段，时长只显示在卡片底部 `本地/总时长`，时间比例看时间轨；片数多时横向滚动，视口可见 4–5 块），块内显示 `本地/总时长` + 进度光条 + 边界光线；**不渲染拍点/节拍轨**。点缝上方形转场按钮编辑入口转场；顶栏节拍 chip 在总览里是按钮，点击切回时间轨编辑拍点。注意总览块里显示的 `xx/xxs` 是对应段的 `filmT` 本地时间，不是相机镜头。
 
 ### 3.2 片段内轴
 
-`ClipTimeline`（进入某段后替换主轴区）：存在块拖身/拖左右缘（改起点/时长）、拖出轨道换轨；关键帧菱形拖动吸附（6px 按像素）块两端与标尺刻度，撞到邻帧/越界就拒绝并在时间轴栏就地提示；镜头轨独立一行，镜头帧可拖、改 ease、删除。标尺与参考线按该 clip 的全局区间换算局部拍点，拖块边缘/关键帧/镜头帧可在 6px 内吸附拍点；选中后可点「对齐拍点」。循环拍点在标尺和区间带上高亮。
+`ClipTimeline`（进入某段后替换主轴区）：存在块拖身/拖左右缘（改起点/时长）、拖出轨道换轨；程序化实例烘焙动作后，存在块内额外出现金色属性动作带（`clip-action-block`，`data-action-block-id/action-id/action-at/action-dur/lock-dur`），视觉对齐基础/姿态运动线（金色轨道线 + 小标签，非胶囊框），动作带本身 `pointer-events: none`、只做视觉分组，不作为独立拖拽/缩放手柄。**一帧 = 某一时刻的完整状态快照**：全局关键帧行（`ClipKeyMarks.tsx`，标题带下方、运动线上方）按 `contract/key-marks.ts::globalKeyMarks` 只画 `{ t }` 普通菱形，所有菱形 DOM/class 完全一致（`.clip-tl-key`，`data-drag="key"`、`data-key-t`），没有动作特殊身份、没有独立 `data-testid="clip-action-key-*"`，点击即可选中该帧，拖动即可移动整帧。**各条运动线只用圆点标自己通道的对应段**（不再按每线画菱形）：`contract/motion-lanes.ts::baseMotionLane / boneMotionLane` 把全局相邻帧区间投影到本通道，值变化或 `hold` 覆盖的区间才成段，圆点只取 `segments` 端点；`contract/prop-lanes.ts` 的属性金线只在动作首尾 + 块外手动属性键标圆点，动作中间 30fps 烘焙键不画点，且从未变值的常量属性轨道不占动作带。关键帧菱形拖动吸附（6px 按像素）全局相邻帧、块两端与标尺刻度：拖动普通帧会同步迁移该时刻所有 motion / 非动作属性键；拖动作起止帧时按 `host/app/frame-move.ts::moveFrame` 保持另一端固定、按比例伸缩该动作区间并映射块内属性键；锁帧簇（`frameLocks`）拖动任一端整组平移且间隔固定，可整体平移 `lockDur` 动作两端（时长不变）。Ctrl/Meta 点选两帧（`useClipFrameSelection` 维护 `selectedKey / selectedKeys`，最多两帧，最后选为主帧）后，时间轴工具栏「锁帧/解锁帧」按钮（`ClipFrameLockButton`，`clip-lock-frames`）调用 `toggleFrameLock` 加/解锁；锁帧在全局帧行用金色虚线 `.clip-tl-frame-lock` 连两帧并带「锁」标签，端点在菱形上加 `.locked` 金环。撞到相邻全局帧 / 越界 / 撞块外键 / 锁时长改时长等错误由 `ClipTimeline` 的 `showError -> onNotify` 走右下角 `ClipToast`（`clip-toast`，3.6s 自动消失，`info / warn`），不再塞进时间轴小格子；无 `onNotify` 时保留 `clip-tl-hint` 内联兜底。右栏 `ProcSection` 动作区标题为「动作 · 从播放头加动作」、按钮为「加动作 · <label>」，剩余时长不足时显示「自动缩到 X.XXs」，已锁帧溢出显示「超出（已锁）」并在点击时走 toast 报错。镜头轨独立一行，镜头帧可拖、改 ease、删除。标尺与参考线按该 clip 的全局区间换算局部拍点，拖块边缘/关键帧/镜头帧可在 6px 内吸附拍点；选中后可点「对齐拍点」。循环拍点在标尺和区间带上高亮。
+
+缩放/适配/滚轮集中在 `host/clip/useClipTimelineView.ts`（范围 0.5–400 pps）。打开片段默认适配态；`clip.duration` 或实例块时长变化且仍在适配态时自动重算适配并回到 `scrollLeft=0`（例如 2s 空音频占位导入 285s 长音频后自动缩到 72px 平均块宽，而不是停在 400pps 撑成 11 万像素宽）；手动缩放、拖块、拖镜头帧会退出适配态，点「适配」重新进入。滚轮：Ctrl/Cmd+滚轮以指针为锚缩放，普通竖向滚轮在横向溢出时转横向滚动（Shift+滚轮/横向滚轮/触控板横向照旧）。行区不再固定 120px 最小高度（仅空态 84px），实例行、预留空轨与音频轨依次紧贴，不再留大段空白。
+
+轨道区最下方始终额外渲染一条 23px 空轨（`.clip-tl-row[data-spare='1']` / `clip-tl-spare-row`，高 `ROW_H + ROW_DIVIDER`），固定隔在最后一条实例轨与音频轨之间用于拖入：把存在块拖进这条空轨松手会在最下层新建一条轨道（`assignLane(clip, id, rows.length)`，原轨道中其余块保持不动），空轨高亮沿用 `data-drop='1'`；落点再往下不允许（CLIPLAB `moveBlock` 的行号超过 `rows.length` 仍拒绝）。拖拽换轨的行带测量包含这条空轨，因此拖到最下面/音频轨上沿会吸到空轨。
 
 ### 3.3 键盘与播放
 
@@ -168,6 +176,7 @@ ClipCore = {
 - 定位与打开：`newClip()`、`openClip(file)`、`searchClips(query)`（与左栏搜索共用 `host/clip/clip-search.ts`，返回 `{ index, file, clip, clipId, matches }[]`；实例/文本命中需先等 `state().clipIndex.loaded === state().clipIndex.total`）。
 - 编辑：`addInstance / addText / addCard / setExistence / moveBlock / removeInstance`、`keyPose / setPose / moveKey / removeKey / setKeyEase / solveIk / resetPose`、镜头系列、`setText / setCard / setSpec / setClipDuration / setClipExit / setClipTransition`。
 - 工程与拍点：`setProjectOutput / setProjectFps`、`beatMap / setBeatMap / setBpm / generateBeats / addBeat / moveBeat / removeBeat / setBeatLoop / clearBeats / autoFillClipBeats`。
+- 音频：`addAudio({ scope?, id?, at?, dur?, src?, sourceDur?, srcOffset?, volume?, muted?, snapToBeat? })`（无 `src` 建 2s 空占位，带 `src` 必须给 `sourceDur`，缺省 `scope` 跟当前轴）、`importAudio(scope, id, src, sourceDur)`（占位首次导入扩到源时长，子轨越界自动延长 `clip.duration`）、`setAudio(scope, id, patch)`（仅允许 `src / at / dur / srcOffset / volume / muted / sourceDur`）、`removeAudio(scope, id)`、`selectAudio(scope, id | null)`、`alignAudioToBeats(scope?, { ids?, tolerance? })`（默认容差 0.5s，只改 `at`，无拍点失败，不跨 clip 批量，返回 `moved` 块数）。
 - 撤销：`undo()`（片段/工程共用栈）。
 
 行为测试夹具现场生成临时工程（不读磁盘正式 fixture）：`tests/behavior/clip_scene.py::write_clip_project` 生成 `arm`、`empty`、`tex`、`rigidtex`、`cube3d` 原型与两段空片段 `clips/intro.json` / `clips/intro-2.json`。
@@ -199,8 +208,12 @@ ClipCore = {
 | `host/clip/ClipPanel.tsx`、`ClipInspector.tsx`、`CameraInspector.tsx`、`InspectorFields.tsx`、`clip-inspector-state.ts` | 右栏片段/实例/文字/卡片/镜头/节拍/输出面板；独立字段组件与面板派生逻辑单独成文件 |
 | `host/clip/ClipClipList.tsx`、`clip-search.ts` | 左栏折叠 + 搜索、UI 与 CLIPLAB 共用搜索核心 |
 | `host/clip/clip-spans.ts` | 主轴总览与全局时间轨共用的片段累计起点 / 总时长纯函数 |
+| `host/clip/clip-meta.ts`、`useClipTrim.ts`、`useClipDurationCommit.ts`、`useTimelineDockResize.ts` | 片段有效时长/最短下限与拖拽夹取纯函数、主轴右缘拖时长 hook、跨段提交排队、时间轴高度拖拽 |
+| `host/components/clip/GlobalClipRow.tsx` | 主轴时间轨片段行（选中/进入/转场钮/右缘拖时长手柄） |
 | `host/store/storage.ts` | `localStorage` 读写守卫（隐私模式 / JSON / 默认值）统一助手 |
 | `host/clip/beat-ops.ts`、`clip-beat.ts`、`clip-undo.ts` | 拍点补丁、对齐、统一撤销栈 |
+| `host/clip/audio-{base,read,edit,import,geometry}.ts`、`audio-beat.ts`、`audio-lane-drag.ts`、`useAudioLaneDrag.ts` | 主/子轨音频数据与纯编辑、导入、拖拽吸附拍点、一键对拍 |
+| `host/components/clip/{GlobalAudioLane,ClipAudioLane,AudioBlockView,GlobalAudioAlignButton,AudioInspector,AudioFilePicker}.tsx`、`host/clip/lab/clip-lab-audio.ts` | 音频轨道/属性坞/文件树导入 UI 与 CLIPLAB 音频操作 |
 | `host/clip/hooks/useClip*.ts`、`useClipLab.ts`、`clip-lab.ts`、`lab/*` | 会话数据、CLIPLAB 控制面 |
 | `host/export/*`、`tools/export-html.mjs`、`tools/export-assets.mjs` | 单 HTML 编译、视频/PPT 播放器壳与控制器 |
 | `writer/*` | 工程读写、`POST /export`、`POST /proto/code` 等写路由 |
@@ -210,8 +223,9 @@ ClipCore = {
 ## 8. 文案与标签（UI 核对基准）
 
 - 顶栏：`工程` 下拉 / `绘画 | 剪辑` / 当前工程路径；右栏输出按钮 `视频播放器 HTML`、`PPT 播放器 HTML`。
-- 左栏：`片段 N`、`＋ 新建`、`搜片段 / 实例 / 文本…`、`匹配 X / Y 段` / `没有匹配`、`显示更多（还有 N 段）` / `收起列表`、`实例`、`固有素材`（`文字框`、`卡片`）、`其他素材`（空素材标 `空`、`code` 标程序化）。
-- 工具栏：`播放`、`逐拍播放`、`撤销`、`重读`、`自动落帧`、`＋ 打关键帧`、`对齐拍点`、`镜头固定` / `镜头固定` 徽标。
+- 左栏：`片段 N`、`＋ 新建`、`搜片段 / 实例 / 文本…`、`匹配 X / Y 段` / `没有匹配`、`显示更多（还有 N 段）` / `收起列表`、`实例`、`固有素材`（`文字框`、`卡片`、`♪ 音频`）、`其他素材`（空素材标 `空`、`code` 标程序化）。
+- 工具栏：`播放`、`逐拍播放`、`撤销`、`重读`、`自动落帧`、`＋ 打关键帧`、`对齐拍点`、`音频对拍`、`镜头固定` / `镜头固定` 徽标。
+- 音频属性坞：`audio-inspector[data-scope='main'|'clip']`、`audio-pick-file`（`选择音频… / 替换音频…`）、`audio-volume`、`audio-muted`、`audio-at / audio-dur / audio-offset`、`audio-remove`。
 - 节拍区：`节拍`、`BPM`、`＋ 在播放头加拍点`、`按 BPM 生成`、`自动补拍本段`、`删选中`、`清空`、`循环`、`选中拍点为循环拍点`。
 - 画布：`镜头固定` 与 `镜头 x.xx×` 徽标、缩放百分比与 +/− 按钮、`%` 数值。
 - 注意：`循环播放`、`PPT 循环播放`、`循环 clip`、`行为块`、`通道（旧 behaviors 语义）` 都是已废弃口径；现行文案统一用「拍点」「循环拍点」「片段」「实例」「存在块」「关键帧」。`通道` 仅用于指基础变换/骨姿态的关键帧通道。

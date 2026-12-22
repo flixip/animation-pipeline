@@ -89,7 +89,7 @@ export function useBoneEdit(): BoneEditHandle {
 }
 
 /** 把某份原型换进内存（`hash` 不给就只换内容：乐观上屏时服务端 hash 还不知道）。 */
-function applyProto(kind: string, proto: Prototype, path: string, hash?: string): void {
+export function applyProto(kind: string, proto: Prototype, path: string, hash?: string): void {
   sceneStore.set((prev) => {
     if (prev.scene === null) return prev;
     const prototypes = prev.scene.prototypes.map((item) => (item.kind === kind ? proto : item));
@@ -102,7 +102,7 @@ function applyProto(kind: string, proto: Prototype, path: string, hash?: string)
 }
 
 /** 写盘失败：只在内存里还是"我们上屏的那份"时才退回写之前的版本，别盖掉后来的编辑。 */
-function rollbackProto(kind: string, applied: Prototype, before: Prototype): void {
+export function rollbackProto(kind: string, applied: Prototype, before: Prototype): void {
   const current = sceneStore.get().scene?.prototypes.find((item) => item.kind === kind);
   if (current !== applied) return;
   sceneStore.set((prev) => {

@@ -7,25 +7,26 @@
 // （滑到左边 + 让出宽度）；收起后画布左上角有「侧栏 ›」重新展开，Ctrl+B 也仍可用。
 import { PaintLayers } from './PaintLayers.tsx';
 import { PaintAssets } from './PaintAssets.tsx';
-import { assetsOf, layersOf } from './paint-side-model.ts';
+import { assetsOf, layersOf, sideViewFor } from './paint-side-model.ts';
 import type { PaintSideProps } from './paint-side-model.ts';
 
 /** 底栏那句话照 draw 的 `SIDE_NOTE`：说清这一栏的常用手法，不用长句。 */
 const SIDE_NOTE = {
-  assets: '单击素材进入它的图层；双击改名',
+  assets: '单击选中 / 双击改名 · code 在右栏操作',
   layers: '拖动排序；整层不透明度在下面',
 } as const;
 
 export function PaintSide(props: PaintSideProps) {
   const assets = assetsOf(props);
+  const view = sideViewFor(props.state, props.current ?? props.kind, props.view);
   return (
-    <aside className="side left" data-testid="paint-side" data-view={props.view}>
+    <aside className="side left" data-testid="paint-side" data-view={view}>
       <div className="panel-body">
-        {props.view === 'assets' ? <PaintAssets {...assets} /> : null}
-        {props.view === 'layers' ? <PaintLayers {...layersOf(props)} /> : null}
+        {view === 'assets' ? <PaintAssets {...assets} /> : null}
+        {view === 'layers' ? <PaintLayers {...layersOf(props)} /> : null}
       </div>
       <div className="panel-foot">
-        <span className="panel-foot-note">{SIDE_NOTE[props.view]}</span>
+        <span className="panel-foot-note">{SIDE_NOTE[view]}</span>
         <button type="button" className="panel-collapse" data-testid="paint-side-collapse" title="收起左栏（Ctrl+B）" onClick={props.onCollapse}>
           收起 <span aria-hidden="true">‹</span>
         </button>

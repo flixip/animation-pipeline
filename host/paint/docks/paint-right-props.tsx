@@ -8,6 +8,7 @@ import { PaintWeightDock } from './PaintWeightDock.tsx';
 import { PaintSelectionDock } from './PaintSelectionDock.tsx';
 import { PaintBoneBatch } from './PaintBoneBatch.tsx';
 import { PaintLogDock } from './PaintLogDock.tsx';
+import { PaintCodeDock } from '../code/PaintCodeDock.tsx';
 import { RefDock } from './RefDock.tsx';
 import { LayerDock } from './LayerDock.tsx';
 import { brushDockProps } from '../hooks/paint-brush-session.ts';
@@ -91,6 +92,7 @@ function docksBaseProps(paint: PaintState): PaintDocksBase {
     onBoneLiveEnd: actions.onBoneLiveEnd,
     weightDock: <PaintWeightDock weight={weight} node={node} path={found?.path ?? ''} onBone={actions.onBone} onBoneLive={actions.onBoneLive} onBoneLiveEnd={actions.onBoneLiveEnd} />,
     selectionDock: selectionDockOf(paint),
+    codeDock: found?.proto.engine === 'code' ? <PaintCodeDock proto={found.proto} code={paint.code} /> : null,
     refDock: <RefDock refs={refs} />,
     logDock: <PaintLogDock entries={log.entries} />,
     layerDock: (

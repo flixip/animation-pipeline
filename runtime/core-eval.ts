@@ -23,6 +23,8 @@ export interface CoreInstanceState {
   readonly pose: Readonly<Record<string, number>>;
   /** 渐入/渐出后的透明度（0..1）。 */
   readonly alpha: number;
+  /** 程序化实例的连续属性读数（已按轨道采样）；普通几何实例为空对象。 */
+  readonly props: Readonly<Record<string, number>>;
   /** 相对存在起点的局部秒数（已夹紧到 [0, dur]）；程序化素材内部动画读它。 */
   readonly localT: number;
 }
@@ -88,6 +90,23 @@ const poseOf = (instance: ClipInstance, localT: number): Record<string, number> 
   return pose;
 };
 
+/**
+ * 程序化实例在局部时刻 localT 的连续属性读数：静态 props 为底，propTracks 按局部秒线性采样。
+ * 不依赖素材是否加载，剪辑区属性面板与求值共用这一份口径。
+ */
+export function evaluateInstanceProps(instance: ClipInstance, localT: number): Record<string, number> {
+  const base = instance.props ?? {};
+  const tracks = instance.propTracks;
+  const ids = new Set<string>([...Object.keys(base), ...Object.keys(tracks ?? {})]);
+  const props: Record<string, number> = {};
+  for (const id of Array.from(ids).sort()) {
+    const fallback = base[id] ?? 0;
+    const value = sampleTrack(tracks?.[id], fallback, localT);
+    props[id] = Math.round(value * 1e4) / 1e4;
+  }
+  return props;
+}
+
 /** 两端渐入/渐出对 alpha 的影响。返回 null 表示渐出已经走到 0，这一帧不再在场。 */
 const alphaOf = (instance: ClipInstance, localT: number): number | null => {
   const existence = instance.existence;
@@ -123,6 +142,7 @@ export function evaluateCoreInstance(instance: ClipInstance, clipT: number): Cor
     base: baseOf(instance, localT),
     pose: poseOf(instance, localT),
     alpha,
+    props: evaluateInstanceProps(instance, localT),
     localT,
   };
 }

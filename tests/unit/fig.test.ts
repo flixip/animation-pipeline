@@ -395,21 +395,6 @@ describe('画布拾取 · 按部件给透明度', () => {
   });
 });
 
-describe('能力表 · 由骨头派生', () => {
-  it('一根骨一条 pose，writes 是 structure', () => {
-    const actions = createFig(armProto()).actions;
-    expect(actions.map((a) => a.name)).toEqual(['pose:root', 'pose:arm']);
-    expect(actions.every((a) => a.writes.join() === 'structure')).toBe(true);
-  });
-
-  it('pose 的参数只收一个 deg，多余键被拒', () => {
-    const params = createFig(armProto()).actions[1]?.params;
-    if (params === undefined) throw new Error('没有 pose:arm');
-    expect(params.safeParse({ deg: 12 }).success).toBe(true);
-    expect(params.safeParse({ deg: 12, ease: 'x' }).success).toBe(false);
-    expect(params.safeParse({ deg: '12' }).success).toBe(false);
-  });
-});
 
 describe('加载期 · 画不出来的东西不许进', () => {
   it('media 部件在 createFig 就被拒，并点名 B5', () => {

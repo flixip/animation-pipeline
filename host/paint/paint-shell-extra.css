@@ -1733,3 +1733,142 @@ html {
   background: #375c83;
   border-color: #4b7bab;
 }
+
+/* 13) 程序化实例 · 自定义动作包装（2026-12-22）：动作头加「新建」，行内加编辑/删除，内联表单贴右栏窄度。 */
+.part-bind-sect .skbound-head.code-actions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.code-new-action {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid #34455c;
+  border-radius: 5px;
+  background: #1d2838;
+  color: #b9cbe2;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.code-new-action:hover:not(:disabled) {
+  background: #263549;
+  border-color: #45607f;
+  color: #e6f0fb;
+}
+.code-new-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.code-action + .code-action {
+  margin-top: 6px;
+}
+.code-action .row.muted {
+  margin: 2px 0 0;
+  font-size: 10px;
+}
+.code-action .row.muted > span {
+  width: auto;
+}
+.code-action-ops {
+  margin-top: 4px;
+}
+.code-editor {
+  margin: 7px 0 8px;
+  padding: 7px 8px;
+  border: 1px solid #2b3544;
+  border-radius: 6px;
+  background: #161c24;
+}
+.code-editor-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: #cfd8e3;
+  font-size: 11px;
+  font-weight: 600;
+}
+.code-editor .row {
+  margin: 5px 0;
+}
+.code-editor .row > span:first-child {
+  width: 44px;
+}
+.code-editor-unit {
+  flex: none;
+  color: #7f8b9a;
+  font-size: 10px;
+}
+.code-editor-hint {
+  width: auto !important;
+  flex: 1;
+  min-width: 0;
+  color: #7f8b9a;
+  font-size: 10px;
+  line-height: 1.35;
+}
+.code-editor-props {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #2a3442;
+}
+.code-editor-sub {
+  margin-bottom: 4px;
+  color: #8b96a5;
+  font-size: 10px;
+}
+.code-track-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 10px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0;
+}
+.code-track-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: #b9c7d8;
+  font-size: 10.5px;
+}
+.code-track-check input {
+  flex: none;
+  margin: 0;
+  accent-color: #4d86c8;
+}
+.code-track-check span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-track-row input[type='number'] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 5px;
+  border: 1px solid #2b323d;
+  border-radius: 5px;
+  background: #11141a;
+  color: #dfe5ec;
+  font-size: 11px;
+}
+.code-track-row input[type='number']:focus {
+  outline: none;
+  border-color: #3f6591;
+}
+.code-track-row input[type='number']:disabled {
+  opacity: 0.45;
+}
+.code-track-arrow {
+  color: #6d7887;
+  font-size: 10px;
+  text-align: center;
+}
+.code-editor .btns {
+  margin-top: 7px;
+}

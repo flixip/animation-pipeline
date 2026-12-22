@@ -848,6 +848,35 @@
   opacity: 0.38;
   cursor: default;
 }
+.clip-tl-lock {
+  flex: none;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid #5b4a36;
+  border-radius: 4px;
+  background: #26231f;
+  color: #cdb89b;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.clip-tl-lock:hover:not(:disabled) {
+  border-color: #9c743d;
+  background: #332a1f;
+  color: #ffe0b0;
+}
+.clip-tl-lock:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.clip-tl-lock.on {
+  border-color: #d9a13c;
+  background: #4a3516;
+  color: #ffe2a6;
+  box-shadow: 0 0 0 1px rgba(240, 164, 60, 0.35);
+}
 .clip-tl-zoom {
   flex: none;
   display: flex;
@@ -989,7 +1018,10 @@
   z-index: 1;
   padding-top: 4px;
   padding-bottom: 2px;
-  min-height: 120px;
+}
+/* 空片段的提示浮层要撑出高度；有实例时行区只占实际行高，音频轨紧贴其下，不再留一段假空轨。 */
+.clip-tl-rows:has(> .clip-tl-empty) {
+  min-height: 84px;
 }
 .clip-tl-row {
   position: relative;
@@ -1146,6 +1178,31 @@
   right: 0;
   pointer-events: none;
 }
+.clip-tl-action-lane .clip-tl-key {
+  pointer-events: auto;
+}
+/* 全局关键帧行：一个时刻一颗菱形（记录这一时刻所有状态），独立于下方各条运动线 */
+.clip-tl-key-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+.clip-tl-key-row .clip-tl-key {
+  pointer-events: auto;
+}
+/* 每条运动线自己的小圆点：只标这一条线的关键帧/段端点；菱形在全局关键帧行只画一颗 */
+.clip-tl-lane-dots {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 12px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3;
+}
 .clip-tl-action {
   position: absolute;
   top: 0;
@@ -1173,6 +1230,57 @@
   border-radius: 2px;
   background: rgba(16, 18, 24, 0.68);
   color: #eaf2fb;
+  font-size: 9px;
+  line-height: 10px;
+  pointer-events: none;
+}
+/* 属性动作带：和基础 / 骨姿态并排同一种「线 + 标签」语言，不是独立胶囊块；
+   关键帧菱形统一画在全局行（一个时刻一颗，记录这一时刻所有状态）；
+   属性带自己的线用小圆点标出对应段端点（动作首尾 + 块外手动属性键），块内中间烘焙帧不画点。 */
+.clip-tl-prop-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.clip-tl-prop-keys {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+.clip-tl-prop-key-line {
+  stroke: #ffd88f;
+  stroke-width: 1.8;
+  opacity: 0.82;
+}
+.clip-tl-prop-key-dot {
+  fill: #ffd88f;
+  opacity: 0.92;
+}
+.clip-tl-prop-action {
+  position: absolute;
+  top: 0;
+  height: 12px;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+  z-index: 4;
+}
+.clip-tl-prop-action-label {
+  position: absolute;
+  top: 1px;
+  z-index: 3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: rgba(34, 25, 10, 0.8);
+  color: #ffe8bd;
   font-size: 9px;
   line-height: 10px;
   pointer-events: none;
@@ -1219,6 +1327,34 @@
 .clip-tl-key.on::before {
   background: #ffe6ad;
   box-shadow: 0 0 0 1.5px #3f7fbf, 0 0 0 3px rgba(20, 24, 30, 0.85);
+}
+.clip-tl-key.locked:not(.on)::before {
+  background: #ffd27a;
+  box-shadow: 0 0 0 1px rgba(20, 24, 30, 0.7), 0 0 0 2.5px rgba(240, 164, 60, 0.62);
+}
+.clip-tl-key.locked.on::before {
+  box-shadow: 0 0 0 1.5px #3f7fbf, 0 0 0 3px #f0a43c;
+}
+.clip-tl-frame-lock {
+  position: absolute;
+  top: 50%;
+  height: 0;
+  border-top: 1px dashed #f0a43c;
+  pointer-events: none;
+  z-index: 5;
+}
+.clip-tl-frame-lock-tag {
+  position: absolute;
+  left: 50%;
+  top: -6px;
+  transform: translateX(-50%);
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #f0a43c;
+  color: #20160a;
+  font-style: normal;
+  font-size: 8px;
+  line-height: 10px;
 }
 /* 两端热区（旧 .life-edge）：贴块内左右缘 6px，hover/选中显形；z 低于 ♦，端点关键帧仍可拖 */
 .clip-tl-edge {
@@ -1852,15 +1988,47 @@
   color: #d8eaf6;
   cursor: pointer;
   overflow: visible;
-  transition: filter 100ms linear, border-color 100ms linear;
+  transition: background 100ms linear, border-color 100ms linear;
 }
 .clip-gtl-clip:hover {
-  filter: brightness(1.12);
+  z-index: 2;
   border-color: rgba(180, 225, 255, 0.8);
+  background: linear-gradient(180deg, #35627c 0%, #23475d 100%);
 }
 .clip-gtl-clip[data-active='1'] {
   border-color: #a6e1ff;
   box-shadow: 0 0 0 1px rgba(166, 225, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.clip-gtl-clip[data-resizing='1'] {
+  z-index: 6;
+  border-color: #b4ecff;
+  box-shadow: 0 0 0 1px rgba(180, 236, 255, 0.55);
+  transition: none;
+}
+.clip-gtl-clip-trim {
+  position: absolute;
+  right: -5px;
+  top: -4px;
+  bottom: -4px;
+  width: 11px;
+  z-index: 5;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.clip-gtl-clip-trim::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: rgba(190, 230, 255, 0.45);
+  transition: background 100ms linear;
+}
+.clip-gtl-clip-trim:hover::after,
+.clip-gtl-clip[data-resizing='1'] .clip-gtl-clip-trim::after {
+  background: #dff6ff;
 }
 .clip-gtl-clip-fill {
   position: absolute;
@@ -2087,6 +2255,45 @@ details.ci-sec .ci-sec-title {
 }
 .ci-grid-span {
   grid-column: 2 / -1;
+}
+/* 程序化属性 / 动作行：复用 .ci-proc-row 的 84px 标签 + 1fr 控件两列，最窄 190px 右栏也不竖排 */
+.ci-proc-action {
+  flex-wrap: wrap;
+  gap: 4px;
+  row-gap: 2px;
+  width: 100%;
+}
+.ci-proc-control.ci-proc-action > .ci-proc-meta {
+  flex: 1 0 100%;
+  margin-left: 0;
+  text-align: right;
+}
+.ci-proc-label {
+  min-width: 0;
+  overflow: hidden;
+  color: #8b96a5;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ci-proc-meta {
+  flex: none;
+  margin-left: auto;
+  color: #7f8b9a;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+.ci-proc-control.ci-proc-action > .ci-btn {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 6px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ci-proc-control.ci-proc-action > input[type='number'] {
+  flex: none;
+  width: 48px;
 }
 .ci-check {
   justify-self: start;
@@ -2835,14 +3042,25 @@ details.ci-sec .ci-sec-title {
   text-overflow: ellipsis;
   pointer-events: none;
 }
+.clip-audio-help,
+.clip-gtl-audio-help {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 62px;
+  z-index: 3;
+}
+.clip-gtl-audio-help {
+  left: 10px;
+}
 .clip-tl-audio-lane .audio-lane-empty {
   left: 62px;
   max-width: calc(100% - 72px);
 }
 .audio-blk {
   position: absolute;
-  top: 8px;
-  height: 24px;
+  top: 5px;
+  height: 30px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -2862,7 +3080,7 @@ details.ci-sec .ci-sec-title {
   box-shadow: inset 0 1px 0 rgba(255, 225, 180, 0.12), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 .clip-tl-audio-lane .audio-blk {
-  top: 6px;
+  top: 3px;
 }
 .clip-tl-audio-lane .audio-blk[data-at-zero='1'] {
   padding-left: 50px;
@@ -3238,4 +3456,47 @@ details.ci-sec .ci-sec-title {
 }
 .audio-picker-primary:hover:not(:disabled) {
   background: #6b4626;
+}
+/* 右下角操作提示：锁帧 / 自动缩帧 / 拖帧越界等显眼反馈 */
+.clip-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 20px;
+  z-index: 200;
+  max-width: 420px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d58c35;
+  border-radius: 8px;
+  background: rgba(48, 32, 18, 0.96);
+  color: #ffe8c4;
+  font-size: 11.5px;
+  line-height: 1.5;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.clip-toast.info {
+  border-color: #4f86b8;
+  background: rgba(26, 40, 56, 0.96);
+  color: #dbefff;
+}
+.clip-toast-text {
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+.clip-toast-close {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.clip-toast-close:hover {
+  opacity: 1;
 }

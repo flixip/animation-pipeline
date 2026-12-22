@@ -15,6 +15,7 @@ export function stagePropsOf(paint: PaintState): ComponentProps<typeof PaintStag
   const activeTool = createTool !== null && paint.pending === null ? createTool : null;
   return {
     found,
+    code: paint.code,
     onNewProto: paint.newProto,
     width,
     height,

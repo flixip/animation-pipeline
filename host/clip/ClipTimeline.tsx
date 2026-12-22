@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { ClipCore, ClipInstance } from '../../contract/schema/clip-core.ts';
 import { CoreEditError, moveCoreCameraKey } from '../app/core-edit.ts';
+import { movedFrameSelection } from '../app/core-frame-locks.ts';
 import { nearestBeat } from '../../runtime/beat.ts';
 import type { BeatLoopRange } from '../../runtime/beat.ts';
 import {
@@ -28,9 +29,12 @@ import { clamp, tOf, tickStepFor, ticksOf, xOf } from './clip-scale.ts';
 import { round4 } from './clip-ops.ts';
 import { assignLane, ensureExplicitLanes, laneDropConflict, resolveLanes } from './clip-lanes.ts';
 import { nearestRowBandIndex } from './clip-z.ts';
-import { ClipBlock, ROW_DIVIDER, rowHeightOf } from './ClipBlock.tsx';
+import { ClipBlock, ROW_DIVIDER, ROW_H, rowHeightOf } from './ClipBlock.tsx';
+import { ClipFrameLockButton } from './ClipFrameLockButton.tsx';
+import type { ClipToastKind } from './ClipToast.tsx';
 import { ClipAudioRow } from '../components/clip/ClipAudioLane.tsx';
 import { ClipTimelinePlayhead } from './ClipTimelinePlayhead.tsx';
+import { useClipTimelineView } from './useClipTimelineView.ts';
 
 export interface ClipTimelineProps {
   readonly clip: ClipCore;
@@ -42,9 +46,14 @@ export interface ClipTimelineProps {
   readonly onSelectAudio?: (id: string | null) => void;
   /** 选中的关键帧（相对选中的那个实例出生时刻的局部秒）；null = 没选中任何一帧。 */
   readonly selectedKey: number | null;
+  /** 多选帧（Ctrl 点选，最多两帧）；selectedKey 是最后选中的主帧。 */
+  readonly selectedKeys?: readonly number[];
   readonly playing: boolean;
   readonly onSelect: (id: string | null) => void;
   readonly onSelectKey: (t: number | null) => void;
+  readonly onSelectKeys?: (keys: readonly number[]) => void;
+  readonly onToggleKey?: (t: number) => void;
+  readonly onNotify?: (message: string, kind?: ClipToastKind) => void;
   readonly onSeek: (t: number) => void;
   readonly onPreview: (next: ClipCore) => void;
   readonly onCommit: (next: ClipCore, note: string) => void;
@@ -72,12 +81,15 @@ export interface ClipTimelineProps {
   readonly loopRanges?: readonly BeatLoopRange[];
   /** 把当前选中的关键帧 / 镜头帧一键对齐到最近拍点。 */
   readonly onAlignBeat?: () => void;
+  /** 把本段子轨所有音频起点一键对齐到最近拍点。 */
+  readonly onAlignAudioBeat?: () => void;
 }
 
 interface DragState {
   readonly kind: 'move' | 'left' | 'right' | 'key';
   readonly id: string;
   readonly keyFrom?: number;
+  readonly keySelection?: readonly number[];
   keyNow?: number;
   readonly startX: number;
   readonly startY: number;
@@ -136,9 +148,6 @@ const CLICK_SLOP = 3;
 /** 松手后回吸到最近行的过渡时长（与 CSS transition 130ms 对齐）。 */
 const SNAP_MS = 140;
 
-export const MIN_PPS = 24;
-export const MAX_PPS = 400;
-
 export function ClipTimeline({
   clip,
   t,
@@ -146,9 +155,13 @@ export function ClipTimeline({
   selectedAudioId = null,
   onSelectAudio,
   selectedKey,
+  selectedKeys = [],
   playing,
   onSelect,
   onSelectKey,
+  onSelectKeys,
+  onToggleKey,
+  onNotify,
   onSeek,
   onPreview,
   onCommit,
@@ -169,6 +182,7 @@ export function ClipTimeline({
   loopBeatTimes = [],
   loopRanges = [],
   onAlignBeat,
+  onAlignAudioBeat,
 }: ClipTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -177,17 +191,13 @@ export function ClipTimeline({
   const camDragRef = useRef<CamKeyDrag | null>(null);
   const snapTimerRef = useRef<number | null>(null);
   const pendingSnapCommitRef = useRef<(() => void) | null>(null);
-  const [pps, setPps] = useState(90);
+  const { pps, applyPps, fitToContent, leaveFit } = useClipTimelineView({ clip, t, scrollRef, contentRef });
   const [dragging, setDragging] = useState<string | null>(null);
   const [dragView, setDragView] = useState<DragView | null>(null);
   const [dragHint, setDragHint] = useState<string | null>(null);
-  const ppsRef = useRef(pps);
-  ppsRef.current = pps;
-
-  const fitPps = (): number => {
-    const el = scrollRef.current;
-    const width = el === null ? 760 : Math.max(200, el.clientWidth - 20);
-    return clamp(Math.round(width / Math.max(clip.duration, 0.1)), MIN_PPS, MAX_PPS);
+  const showError = (message: string): void => {
+    if (onNotify !== undefined) onNotify(message, 'warn');
+    else setDragHint(message);
   };
 
   const flushSnapback = (): void => {
@@ -203,11 +213,8 @@ export function ClipTimeline({
   const flushRef = useRef(flushSnapback);
   flushRef.current = flushSnapback;
 
-  // 换片段 / 首次挂载：默认把整段撑满时间轴宽度，滚动条回到 0。
+  // 换片段：清掉上一段的拖拽 / 吸附计时；缩放、适配与滚动位置由 useClipTimelineView 重置。
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el !== null) el.scrollLeft = 0;
-    setPps(fitPps());
     dragRef.current?.cleanup();
     dragRef.current = null;
     camDragRef.current?.cleanup();
@@ -218,7 +225,6 @@ export function ClipTimeline({
     setDragging(null);
     setDragView(null);
     setDragHint(null);
-    // 只在换片段时重置；duration 变化（拖长 / 自动延长）不重算，免得拖到一半尺子跳。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clip.id]);
 
@@ -234,49 +240,6 @@ export function ClipTimeline({
     },
     [],
   );
-
-  /** 改缩放并把 `clientX`（不传则锚播放头）下的时刻钉在原地。 */
-  const applyPps = (next: number, clientX?: number): void => {
-    const clamped = clamp(Math.round(next), MIN_PPS, MAX_PPS);
-    if (clamped === pps) return;
-    const el = scrollRef.current;
-    const content = contentRef.current;
-    if (el !== null && content !== null) {
-      let anchorX = clientX;
-      let anchorTime: number;
-      if (anchorX !== undefined) {
-        anchorTime = clamp((anchorX - content.getBoundingClientRect().left) / pps, 0, clip.duration);
-      } else {
-        const rect = el.getBoundingClientRect();
-        const px = xOf(t, pps);
-        const inView = px >= el.scrollLeft && px <= el.scrollLeft + el.clientWidth;
-        anchorX = rect.left + (inView ? px - el.scrollLeft + 10 : el.clientWidth / 2);
-        anchorTime = inView ? t : clamp((el.scrollLeft + el.clientWidth / 2) / pps, 0, clip.duration);
-      }
-      const oldLeft = content.getBoundingClientRect().left;
-      el.scrollLeft = Math.max(0, el.scrollLeft + (oldLeft - (anchorX - anchorTime * clamped)));
-    }
-    setPps(clamped);
-  };
-  const applyRef = useRef(applyPps);
-  applyRef.current = applyPps;
-
-  // Ctrl+滚轮缩放（锚指针）；Shift+滚轮横向滚动。
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el === null) return;
-    const onWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        applyRef.current(ppsRef.current * Math.exp(-event.deltaY * 0.0015), event.clientX);
-      } else if (event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-        event.preventDefault();
-        el.scrollLeft += event.deltaY;
-      }
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
 
   // 播放时让播放头留在视口里。
   useEffect(() => {
@@ -335,6 +298,7 @@ export function ClipTimeline({
     if (!drag.moved) {
       if (Math.hypot(dxPx, dyPx) <= CLICK_SLOP) return;
       drag.moved = true;
+      leaveFit();
       setDragging(`${drag.kind}:${drag.id}`);
     }
     if (drag.kind === 'move') {
@@ -347,7 +311,7 @@ export function ClipTimeline({
           onPreview(next);
         } catch (error) {
           if (!(error instanceof CoreEditError)) throw error;
-          setDragHint(error.message);
+          showError(error.message);
         }
       }
       // 脱轨判定：鼠标离开块起拖时所在行的纵向带（行高按实际 DOM，可能是 26 或 40）。
@@ -401,7 +365,11 @@ export function ClipTimeline({
         if (Math.abs(to - drag.keyNow) < 1e-6) return;
         next = dragKeyTo(base, drag.id, drag.keyNow, to);
         drag.keyNow = to;
-        onSelectKey(to);
+        if (onSelectKeys !== undefined && drag.keySelection !== undefined && drag.keySelection.length > 1) {
+          onSelectKeys(movedFrameSelection(drag.orig, drag.keyFrom, drag.keySelection, round4(to - drag.keyFrom), to));
+        } else {
+          onSelectKey(to);
+        }
       }
       drag.last = next;
       setDragHint(null);
@@ -409,7 +377,7 @@ export function ClipTimeline({
     } catch (error) {
       // 撞到邻帧 / 越界（存在区间被收紧到关键帧里面）：保住上一个合法状态，栏内说明原因。
       if (!(error instanceof CoreEditError)) throw error;
-      setDragHint(error.message);
+      showError(error.message);
     }
   };
 
@@ -452,7 +420,7 @@ export function ClipTimeline({
       } catch (error) {
         if (!(error instanceof CoreEditError)) throw error;
         blocked = true;
-        setDragHint(error.message);
+        showError(error.message);
       }
     }
     const snapRow = blocked ? drag.origRow : drag.dropRow;
@@ -494,16 +462,22 @@ export function ClipTimeline({
       return;
     }
     if (dragRef.current !== null) return;
-    const handle = event.currentTarget;
-    handle.setPointerCapture?.(event.pointerId);
     const target = event.target as HTMLElement;
     const mark = target.dataset.drag;
-    onSelect(instance.id);
+    const keyFrom = mark === 'key' ? Number(target.dataset.keyT ?? '0') : undefined;
+    if (keyFrom !== undefined && (event.ctrlKey || event.metaKey)) {
+      if (selectedId !== instance.id) onSelect(instance.id);
+      onToggleKey?.(keyFrom);
+      return;
+    }
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const keepSelection = keyFrom !== undefined && selectedKeys.some((key) => Math.abs(key - keyFrom) <= 1e-6);
+    if (!keepSelection) onSelect(instance.id);
     const kind: DragState['kind'] =
       mark === 'left' ? 'left' : mark === 'right' ? 'right' : mark === 'key' ? 'key' : 'move';
-    const keyFrom = mark === 'key' ? Number(target.dataset.keyT ?? '0') : undefined;
     if (keyFrom !== undefined) {
-      onSelectKey(keyFrom);
+      if (keepSelection) onSelectKeys?.([...selectedKeys.filter((key) => Math.abs(key - keyFrom) > 1e-6), keyFrom]);
+      else onSelectKey(keyFrom);
       onSeek(instance.existence.at + keyFrom);
     }
     setDragHint(null);
@@ -516,6 +490,7 @@ export function ClipTimeline({
       kind,
       id: instance.id,
       keyFrom,
+      keySelection: keyFrom !== undefined ? selectedKeys : undefined,
       keyNow: keyFrom,
       startX: event.clientX,
       startY: event.clientY,
@@ -580,6 +555,7 @@ export function ClipTimeline({
       if (!drag.moved) {
         if (Math.abs(dx) <= CLICK_SLOP) return;
         drag.moved = true;
+        leaveFit();
       }
       const base = drag.last ?? drag.startClip;
       const raw = clamp(round4(drag.keyFrom + dx / drag.pps), 0, base.duration);
@@ -596,7 +572,7 @@ export function ClipTimeline({
         onPreview(next);
       } catch (error) {
         if (!(error instanceof CoreEditError)) throw error;
-        setDragHint(error.message);
+        showError(error.message);
       }
     };
     const finish = (cancelled: boolean): void => {
@@ -675,7 +651,7 @@ export function ClipTimeline({
         <strong className="clip-tl-title">{clip.id}</strong>
         <span
           className="clip-tl-help"
-          title="拖块左右挪存在（同轨碰到邻块会停在边缘）· 上下拖换轨道（上轨在前/下轨在后，目标时段冲突会退回）· 拖两端改时长 · 拖 ♦ 挪关键帧 · 拖播放头定位"
+          title="拖块左右挪存在（同轨碰到邻块会停在边缘）· 上下拖换轨道（上轨在前/下轨在后，目标时段冲突会退回；最下面始终留一条空轨，拖进去可新建一条最下层轨道）· 拖两端改时长 · 拖 ♦ 挪关键帧 · 拖播放头定位"
           aria-label="时间轴操作说明"
         >
           ?
@@ -710,6 +686,8 @@ export function ClipTimeline({
         >
           {pinLabel}
         </button>
+        <ClipFrameLockButton clip={clip} instance={selectedInstance ?? null} selectedKeys={selectedKeys}
+          onCommit={onCommit} onNotify={onNotify} />
         {beatStatus !== null ? (
           <span
             className={`clip-tl-beat-status${beatAligned ? ' on' : ''}`}
@@ -733,18 +711,24 @@ export function ClipTimeline({
         >
           对齐拍点
         </button>
+        <button
+          type="button"
+          className="clip-tl-beat-align"
+          data-testid="clip-audio-align-beat"
+          disabled={onAlignAudioBeat === undefined || (clip.audio?.length ?? 0) === 0 || beatTimes.length === 0}
+          title="把本段子轨所有音频起点对齐到最近拍点（0.5s 内）；拖动音频起点 6px 内自动吸附拍点"
+          onClick={onAlignAudioBeat}
+        >
+          音频对拍
+        </button>
         <span className="clip-tl-zoom">
           <button type="button" title="缩小（Ctrl+滚轮）" onClick={() => applyPps(pps / 1.4)}>
             −
           </button>
           <button
             type="button"
-            title="适配：把整段撑满时间轴宽度"
-            onClick={() => {
-              const el = scrollRef.current;
-              if (el !== null) el.scrollLeft = 0;
-              setPps(fitPps());
-            }}
+            title="适配：尽量把整段放进视口；块平均宽低于可读下限时停在当前缩放，从左端起排、可横向滚动"
+            onClick={fitToContent}
           >
             适配
           </button>
@@ -908,6 +892,7 @@ export function ClipTimeline({
                         pps={pps}
                         selected={instance.id === selectedId}
                         selectedKey={selectedKey}
+                        selectedKeys={selectedKeys}
                         dragging={dragging !== null && dragging.endsWith(`:${instance.id}`)}
                         offsetY={view?.dy ?? 0}
                         detached={view?.detached ?? false}
@@ -920,11 +905,27 @@ export function ClipTimeline({
                 </div>
               );
             })}
+            {layout.rows.length > 0 ? (
+              <div
+                className="clip-tl-row clip-tl-spare-row"
+                data-spare="1"
+                data-testid="clip-tl-spare-row"
+                data-row-index={layout.rows.length}
+                data-row-blocks={0}
+                data-drop={
+                  dragView !== null && !dragView.dropping && dragView.detached && dragView.dropRow === layout.rows.length
+                    ? '1'
+                    : undefined
+                }
+                style={{ height: ROW_H + ROW_DIVIDER }}
+                title="空轨：把存在块拖到这里可新建一条最下层轨道"
+              />
+            ) : null}
             {clip.instances.length === 0 ? (
               <div className="clip-tl-empty">还没有存在块：左侧「素材」里加一个实例</div>
             ) : null}
           </div>
-          <ClipAudioRow clip={clip} pps={pps} selectedAudioId={selectedAudioId} onSelectAudio={onSelectAudio} onCommit={onCommit} onError={setDragHint} />
+          <ClipAudioRow clip={clip} pps={pps} beatTimes={beatTimes} selectedAudioId={selectedAudioId} onSelectAudio={onSelectAudio} onCommit={onCommit} onError={(message) => { if (message !== null) showError(message); }} />
           <ClipTimelinePlayhead t={t} pps={pps} onSeekDown={onSeekDown} onSeekMove={onSeekMove} onSeekUp={onSeekUp} />
         </div>
       </div>

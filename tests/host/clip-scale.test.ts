@@ -57,6 +57,7 @@ describe('刻度 / 适配 / 点换算', () => {
   it('刻度步长保证相邻标签 ≥ 56px，末条补到片段时长', () => {
     expect(tickStepFor(100)).toBe(1);
     expect(tickStepFor(45)).toBe(2);
+    expect(tickStepFor(3.3)).toBe(30);
     expect(ticksOf(2.5, 1)).toEqual([0, 1, 2, 2.5]);
     expect(ticksOf(0, 1)).toEqual([0]);
   });

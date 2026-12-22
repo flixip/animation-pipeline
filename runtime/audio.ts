@@ -42,6 +42,23 @@ export function voicesAtClip(clip: ClipCore | null, localT: number): AudioVoice[
   return blockVoices(clip.audio, localT, 'clip:');
 }
 
+/**
+ * 片段内轴试听：该片段子轨 + 主轨 BGM（按片段在成片里的起点 clipStart 换成全片秒）。
+ * 主轨 key 与 voicesAtFilm 一致（main: + 块 id），这样主轴 / 子轴切换时主轨元素能复用。
+ */
+export function voicesAtClipPreview(
+  project: Project,
+  clip: ClipCore | null,
+  clipStart: number,
+  localT: number,
+): AudioVoice[] {
+  const voices = blockVoices(project.mainAudio, clipStart + localT, 'main:');
+  if (clip !== null) {
+    for (const voice of blockVoices(clip.audio, localT, 'clip:')) voices.push(voice);
+  }
+  return voices;
+}
+
 /** 主轴承片：主轨全局音频 + 每段子轨音频，统一换成全片秒调度。 */
 export function voicesAtFilm(project: Project, clips: readonly ClipCore[], filmT: number): AudioVoice[] {
   const voices: AudioVoice[] = [];

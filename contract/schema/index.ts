@@ -28,6 +28,8 @@ export type {
 } from './clip-core.ts';
 export { PrototypeSchema } from './prototype.ts';
 export type { Prototype } from './prototype.ts';
+export { CustomActionEasingSchema, CustomActionSchema, CustomActionTrackSchema, CustomActionsSchema } from './custom-actions.ts';
+export type { CustomActionDef, CustomActionEasing, CustomActionTrack } from './custom-actions.ts';
 export type { Bone, FigProto, Paint, Part, Socket } from './fig.ts';
 export { schemaForFile } from './for-file.ts';
 export {

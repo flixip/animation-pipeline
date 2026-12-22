@@ -15,6 +15,8 @@ export const CLIP_AUDIO_ROW_H = 36;
 export interface ClipAudioLaneProps {
   readonly clip: ClipCore;
   readonly pps: number;
+  /** 本段 clip 内的项目拍点（局部秒）：拖音频起点 6px 内吸附拍点。 */
+  readonly beatTimes?: readonly number[];
   readonly selectedAudioId: string | null;
   readonly onSelectAudio: (id: string | null) => void;
   readonly onCommit: (next: ClipCore, note: string) => void;
@@ -24,6 +26,7 @@ export interface ClipAudioLaneProps {
 export interface ClipAudioRowProps {
   readonly clip: ClipCore;
   readonly pps: number;
+  readonly beatTimes?: readonly number[];
   readonly selectedAudioId: string | null;
   readonly onSelectAudio?: (id: string | null) => void;
   readonly onCommit: (next: ClipCore, note: string) => void;
@@ -31,11 +34,12 @@ export interface ClipAudioRowProps {
 }
 
 /** ClipTimeline 内的一行接线壳：把可选的 onSelectAudio 归一成 AudioLane 需要的回调。 */
-export function ClipAudioRow({ clip, pps, selectedAudioId, onSelectAudio, onCommit, onError }: ClipAudioRowProps) {
+export function ClipAudioRow({ clip, pps, beatTimes = [], selectedAudioId, onSelectAudio, onCommit, onError }: ClipAudioRowProps) {
   return (
     <ClipAudioLane
       clip={clip}
       pps={pps}
+      beatTimes={beatTimes}
       selectedAudioId={selectedAudioId}
       onSelectAudio={(id) => onSelectAudio?.(id)}
       onCommit={onCommit}
@@ -47,6 +51,7 @@ export function ClipAudioRow({ clip, pps, selectedAudioId, onSelectAudio, onComm
 export function ClipAudioLane({
   clip,
   pps,
+  beatTimes = [],
   selectedAudioId,
   onSelectAudio,
   onCommit,
@@ -67,7 +72,7 @@ export function ClipAudioLane({
   const reportError = (message: string | null): void => {
     if (message !== null) onError?.(message);
   };
-  const { dragView, beginDrag } = useAudioLaneDrag(pps, onSelectAudio, commit, reportError);
+  const { dragView, beginDrag } = useAudioLaneDrag(pps, onSelectAudio, commit, reportError, beatTimes);
   return (
     <div
       className="clip-tl-audio-lane"
@@ -81,7 +86,14 @@ export function ClipAudioLane({
         ♪ 音频
       </span>
       {blocks.length === 0 ? (
-        <span className="audio-lane-empty">子轨音频 · 左下固有素材「音频 +」加 2s 占位（覆盖主轨不会在此重复显示）</span>
+        <span
+          className="clip-tl-help clip-audio-help"
+          data-testid="clip-tl-audio-help"
+          title="先点左下固有素材「音频 +」在子轨加 2s 空占位，再在右栏属性坞导入音频；覆盖在主轨上的 BGM 不会在子轨重复显示。"
+          aria-label="子轨音频操作说明"
+        >
+          ?
+        </span>
       ) : null}
       {blocks.map((block) => {
         const geometry = dragView?.id === block.id ? dragView.geometry : { at: block.at, dur: block.dur, srcOffset: block.srcOffset ?? 0 };

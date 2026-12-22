@@ -9,7 +9,7 @@ import type { StageHitGeometry } from '../../host/clip/clip-stage-hit.ts';
 const base: CoreTransform = { x: 0, y: 0, rot: 0, scale: 1 };
 
 function state(id: string, transform: Partial<CoreTransform> = {}): CoreInstanceState {
-  return { id, proto: 'rigidtex', base: { ...base, ...transform }, pose: {}, alpha: 1, localT: 0 };
+  return { id, proto: 'rigidtex', base: { ...base, ...transform }, pose: {}, alpha: 1, props: {}, localT: 0 };
 }
 
 function instance(id: string, proto = 'rigidtex', extra: Partial<ClipInstance> = {}): ClipInstance {

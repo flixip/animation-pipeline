@@ -20,11 +20,14 @@ export function useAudioLaneDrag(
   onSelectAudio: (id: string | null) => void,
   onCommit: (block: CoreAudioBlock, mode: AudioDragMode, geometry: AudioGeometry) => void,
   onError: (message: string | null) => void,
+  beats: readonly number[] = [],
 ): AudioLaneDragResult {
   const [dragView, setDragView] = useState<AudioDragView | null>(null);
   const dragRef = useRef<AudioDragSession | null>(null);
   const ppsRef = useRef(pps);
   ppsRef.current = pps;
+  const beatsRef = useRef(beats);
+  beatsRef.current = beats;
   const refs = useRef({ onSelectAudio, onCommit, onError });
   refs.current = { onSelectAudio, onCommit, onError };
 
@@ -40,6 +43,7 @@ export function useAudioLaneDrag(
     if (dragRef.current !== null) return;
     const session = beginAudioDrag(event, block, mode, {
       pps: ppsRef.current,
+      beats: beatsRef.current,
       onSelect: () => refs.current.onSelectAudio(block.id),
       onMove: (geometry) => setDragView({ id: block.id, geometry }),
       onCommit: (dragMode, geometry) => refs.current.onCommit(block, dragMode, geometry),

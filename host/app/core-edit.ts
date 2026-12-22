@@ -13,29 +13,17 @@ import type {
   CoreText,
   CoreTrack,
   CoreTransform,
-  TrackKey,
 } from '../../contract/schema/clip-core.ts';
 import { CoreCardSchema, CoreTextSchema } from '../../contract/schema/clip-core.ts';
 import { clipAudioOverflow } from '../../contract/schema/audio.ts';
 import type { CameraPose } from '../../runtime/camera.ts';
 import { cameraKeyTimes } from '../../runtime/camera.ts';
 import { coreKeyTimes, coreMaxKeyTime } from '../../contract/core-motion.ts';
+import { CoreEditError, MIN_DUR, T_EPS, finite, round4 } from './core-errors.ts';
+import { moveFrame, removeFrame } from './frame-move.ts';
+import { writePoseFrame } from './core-frames.ts';
 
-export class CoreEditError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CoreEditError';
-  }
-}
-
-const T_EPS = 1e-6;
-/** 存在块的最短时长（秒）：比这更短，块在时间轴上就点不中、也拖不动。时间轴拖拽与面板输入共用这一个下界。 */
-export const MIN_DUR = 0.1;
-const round4 = (value: number): number => Math.round(value * 1e4) / 1e4;
-const finite = (value: number, name: string): number => {
-  if (!Number.isFinite(value)) throw new CoreEditError(`${name} 必须是有限数（${value}）`);
-  return value;
-};
+export { CoreEditError, MIN_DUR } from './core-errors.ts';
 
 /** 界面按「整体姿态」写一个关键帧时提供的快照；可以只给要动的通道。 */
 export interface CorePoseSnapshot {
@@ -65,20 +53,6 @@ const checkedLocalT = (instance: ClipInstance, localT: number): number => {
   return round4(Math.min(Math.max(localT, 0), dur));
 };
 
-const upsertKey = (keys: readonly TrackKey[] | undefined, t: number, v: number, ease: CoreEase | undefined): TrackKey[] => {
-  const list = keys === undefined ? [] : [...keys];
-  const index = list.findIndex((key) => Math.abs(key.t - t) <= T_EPS);
-  if (index >= 0) {
-    const old = list[index] as TrackKey;
-    const next: TrackKey = { ...old, v, ...(ease === undefined ? {} : { ease }) };
-    list[index] = next;
-    return list;
-  }
-  const next: TrackKey = { t, v, ...(ease === undefined ? {} : { ease }) };
-  list.push(next);
-  list.sort((a, b) => a.t - b.t);
-  return list;
-};
 
 const cleanMotion = (motion: CoreMotion | undefined): CoreMotion | undefined => {
   if (motion === undefined) return undefined;
@@ -115,32 +89,8 @@ export function writeCorePoseKey(
   const hasBase = pose.base !== undefined && Object.keys(pose.base).length > 0;
   const hasBones = pose.bones !== undefined && Object.keys(pose.bones).length > 0;
   if (!hasBase && !hasBones) throw new CoreEditError('关键帧没有给出任何通道的值（base 与 bones 都是空的）');
-
-  const motion: CoreMotion = { ...(instance.motion ?? {}) };
-  if (pose.base !== undefined) {
-    const oldBase = instance.motion?.base ?? {};
-    const nextBase = { ...oldBase };
-    for (const channel of ['x', 'y', 'rot', 'scale'] as const) {
-      const value = pose.base[channel];
-      if (value === undefined) continue;
-      finite(value, `base.${channel}`);
-      if (channel === 'scale' && !(value > 0)) throw new CoreEditError('scale 关键帧的值必须大于 0');
-      nextBase[channel] = upsertKey(oldBase[channel], t, value, ease);
-    }
-    motion.base = nextBase;
-  }
-  if (pose.bones !== undefined) {
-    const oldBones = instance.motion?.bones ?? {};
-    const nextBones = { ...oldBones };
-    for (const [bone, value] of Object.entries(pose.bones)) {
-      if (bone.length === 0) throw new CoreEditError('骨 id 不能为空');
-      finite(value, `pose.${bone}`);
-      nextBones[bone] = upsertKey(oldBones[bone], t, value, ease);
-    }
-    motion.bones = nextBones;
-  }
-
-  return replaceInstance(input, { ...instance, motion: cleanMotion(motion) });
+  const nextInstance = writePoseFrame(instance, t, pose, ease);
+  return replaceInstance(input, { ...nextInstance, motion: cleanMotion(nextInstance.motion) });
 }
 
 /**
@@ -293,102 +243,18 @@ export function patchCoreCard(input: ClipCore, instanceId: string, patch: Partia
 }
 
 /**
- * 把一个整体关键帧从 fromT 拖到 toT（移动所有恰好落在 fromT 的通道关键帧）。
- *
- * 只改时间不改值：两帧变三帧时，中间那帧左右两段的时长一起变；不能越过相邻关键帧。
+ * 把局部时刻 fromT 这一整帧拖到 toT：基础 / 骨姿态 / 属性状态一起搬，动作起止帧顺带伸缩动作区间。
+ * 只改时间不改值；不能越过相邻帧（相邻帧是全局帧集合里的上一帧/下一帧）。
  */
 export function moveCorePoseKey(input: ClipCore, instanceId: string, fromT: number, toT: number): ClipCore {
   const instance = findInstance(input, instanceId);
-  const from = round4(finite(fromT, '原关键帧时间'));
-  const to = round4(checkedLocalT(instance, toT));
-  if (Math.abs(to - from) <= T_EPS) return input;
-
-  let moved = 0;
-  const moveTrack = (track: CoreTrack): CoreTrack => {
-    const index = track.findIndex((key) => Math.abs(key.t - from) <= T_EPS);
-    if (index < 0) return track;
-    const prev = track[index - 1];
-    const next = track[index + 1];
-    if (prev !== undefined && to <= prev.t + T_EPS) {
-      throw new CoreEditError(`关键帧不能越过前一个关键帧（目标 ${to}s 撞到 ${prev.t}s）`);
-    }
-    if (next !== undefined && to >= next.t - T_EPS) {
-      throw new CoreEditError(`关键帧不能越过下一个关键帧（目标 ${to}s 撞到 ${next.t}s）`);
-    }
-    moved += 1;
-    return track
-      .map((key, i) => (i === index ? { ...key, t: to } : key))
-      .sort((a, b) => a.t - b.t);
-  };
-
-  const oldMotion = instance.motion;
-  let nextMotion = oldMotion;
-  if (oldMotion !== undefined) {
-    const oldBase = oldMotion.base;
-    let nextBase: NonNullable<CoreMotion['base']> | undefined;
-    if (oldBase !== undefined) {
-      nextBase = { ...oldBase };
-      for (const channel of ['x', 'y', 'rot', 'scale'] as const) {
-        const track = oldBase[channel];
-        if (track !== undefined) nextBase[channel] = moveTrack(track);
-      }
-    }
-    let nextBones: Record<string, CoreTrack> | undefined;
-    if (oldMotion.bones !== undefined) {
-      nextBones = { ...oldMotion.bones };
-      for (const bone of Object.keys(oldMotion.bones)) {
-        const track = oldMotion.bones[bone];
-        if (track !== undefined) nextBones[bone] = moveTrack(track);
-      }
-    }
-    nextMotion = {
-      ...(nextBase === undefined ? {} : { base: nextBase }),
-      ...(nextBones === undefined ? {} : { bones: nextBones }),
-    };
-  }
-  if (moved === 0) throw new CoreEditError(`实例 "${instanceId}" 在 t=${from}s 没有关键帧`);
-  return replaceInstance(input, { ...instance, motion: cleanMotion(nextMotion) });
+  return replaceInstance(input, moveFrame(instance, fromT, toT));
 }
 
-/** 删掉局部时刻 t 上的整体关键帧（所有落在该时刻的通道关键帧一起删）。 */
+/** 删掉局部时刻 t 这一整帧的全部状态（动作起止帧会连带删掉该动作块）。 */
 export function removeCorePoseKey(input: ClipCore, instanceId: string, t: number): ClipCore {
   const instance = findInstance(input, instanceId);
-  const target = round4(finite(t, '关键帧时间'));
-  let removed = 0;
-  const strip = (track: CoreTrack): CoreTrack =>
-    track.filter((key) => {
-      if (Math.abs(key.t - target) <= T_EPS) {
-        removed += 1;
-        return false;
-      }
-      return true;
-    });
-  const oldMotion = instance.motion;
-  let nextMotion = oldMotion;
-  if (oldMotion !== undefined) {
-    const oldBase = oldMotion.base;
-    let nextBase: NonNullable<CoreMotion['base']> | undefined;
-    if (oldBase !== undefined) {
-      nextBase = { ...oldBase };
-      for (const channel of ['x', 'y', 'rot', 'scale'] as const) {
-        const track = oldBase[channel];
-        if (track !== undefined) nextBase[channel] = strip(track);
-      }
-    }
-    let nextBones: Record<string, CoreTrack> | undefined;
-    if (oldMotion.bones !== undefined) {
-      nextBones = {};
-      for (const [bone, track] of Object.entries(oldMotion.bones)) {
-        nextBones[bone] = strip(track);
-      }
-    }
-    nextMotion = {
-      ...(nextBase === undefined ? {} : { base: nextBase }),
-      ...(nextBones === undefined ? {} : { bones: nextBones }),
-    };
-  }
-  if (removed === 0) throw new CoreEditError(`实例 "${instanceId}" 在 t=${target}s 没有关键帧`);
-  return replaceInstance(input, { ...instance, motion: cleanMotion(nextMotion) });
+  return replaceInstance(input, removeFrame(instance, t));
 }
 
 export interface CoreExistencePatch {
@@ -438,7 +304,12 @@ export function patchCoreExistence(input: ClipCore, instanceId: string, patch: C
     }
   }
   assertFadesDoNotOverlap(existence);
-  const maxKey = coreMaxKeyTime(instance);
+  const clippedBlock = instance.actionBlocks?.find((block) => block.at + block.dur > nextDur + T_EPS);
+  if (clippedBlock !== undefined) throw new CoreEditError(`新的存在时长 ${nextDur}s 会把动作块「${clippedBlock.label}」（到 ${round4(clippedBlock.at + clippedBlock.dur)}s）挤出存在区间：先缩短或挪走它，再缩短存在时长`);
+  let maxKey = coreMaxKeyTime(instance);
+  for (const keys of Object.values(instance.propTracks ?? {})) {
+    const last = keys[keys.length - 1]; if (last !== undefined && (maxKey === null || last.t > maxKey)) maxKey = last.t;
+  }
   if (maxKey !== null && maxKey > nextDur + T_EPS) {
     throw new CoreEditError(
       `新的存在时长 ${nextDur}s 会把 t=${maxKey}s 的关键帧挤出存在区间：先删掉越界关键帧再缩短`,

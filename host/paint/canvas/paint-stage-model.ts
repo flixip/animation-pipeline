@@ -17,9 +17,12 @@ import type { PaintRefHandle } from '../hooks/usePaintRef.ts';
 import type { RotateEdit } from './paint-canvas-rotate.ts';
 import type { ScaleEdit } from './paint-canvas-scale.ts';
 import type { CanvasViewSnapshot } from '../ops/paint-ref-texture.ts';
+import type { PaintCodeState } from '../code/usePaintCode.ts';
 
 export type PaintStageProps = {
   readonly found: { readonly proto: Prototype; readonly path: string } | null;
+  /** 程序化素材（engine:'code'）的会话态：画布预览 + 右坞属性 / 动作面板共用。 */
+  readonly code?: PaintCodeState | null;
   /** 空画布主操作：新建一份空白素材（found 为 null 时的 EmptyState 按钮）。 */
   readonly onNewProto?: () => void;
   readonly width: number;

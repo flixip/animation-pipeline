@@ -1,21 +1,20 @@
-// 剪辑区试听：按当前轴 / 时刻调度主轨与子轨音频元素，停在暂停或卸载时释放。
-// 与画布播放用同一套时间状态：片段内轴只播子轨；主轴成片播主轨 + 各段子轨（混音）。
+// 剪辑区试听：按当前轴 / 时刻调度主轨与子轨音频元素。
+// 子轴：主轨 BGM（按片段全局起点换算）+ 当前段子轨；主轴成片：主轨 + 各段子轨（混音）。
+// 元素池生命周期跟当前轴音频源集合绑定：离开块只暂停不销毁，切轴 / 换工程 / 卸载才释放。
 import { useEffect, useRef } from 'react';
 import type { ClipCore } from '../../contract/schema/clip-core.ts';
 import type { Project } from '../../contract/schema/project.ts';
 import type { WriterTarget } from '../store/dispatch.ts';
-import { voicesAtClip, voicesAtFilm } from '../../runtime/audio.ts';
+import { voicesAtClipPreview, voicesAtFilm } from '../../runtime/audio.ts';
 import type { AudioVoice } from '../../runtime/audio.ts';
 import { audioAssetUrl } from './audio-meta.ts';
-
-const RESYNC_DRIFT = 0.35;
-const SEEK_COOLDOWN_MS = 250;
-/** 记录每个元素最近一次纠偏定位的时刻：seek 期间 / 刚定位完不要逐帧重复设 currentTime。 */
-const seekedAt = new WeakMap<HTMLAudioElement, number>();
+import { AudioEngine } from './audio-engine.ts';
 
 export interface AudioPlaybackOptions {
   readonly axis: 'main' | 'clip';
   readonly clip: ClipCore | null;
+  /** 当前片段在成片时间轴上的起点（秒）：片段内轴用它把主轨 BGM 换到全片时刻。 */
+  readonly clipStart?: number;
   readonly project: Project;
   readonly clips: readonly ClipCore[];
   readonly t: number;
@@ -25,33 +24,32 @@ export interface AudioPlaybackOptions {
   readonly target: WriterTarget | null;
 }
 
-function releaseElement(el: HTMLAudioElement): void {
-  el.pause();
-  el.removeAttribute('src');
-  el.load();
+interface PlanEntry {
+  readonly url: string;
 }
 
-function applyVoice(el: HTMLAudioElement, voice: AudioVoice, playing: boolean): void {
-  const volume = Math.min(1, Math.max(0, voice.volume));
-  if (el.volume !== volume) el.volume = volume;
-  if (el.muted !== voice.muted) el.muted = voice.muted;
-  if (!playing) {
-    if (!el.paused) el.pause();
-    return;
+/** 从工程 / 片段派生「该轴会播到的全部音频源」预热计划（key 与 runtime/audio 的前缀口径一致）。 */
+function buildPlan(options: AudioPlaybackOptions): Map<string, PlanEntry> {
+  const plan = new Map<string, PlanEntry>();
+  const add = (key: string, src: string): void => {
+    const url = audioAssetUrl(options.target, src);
+    if (url !== null) plan.set(key, { url });
+  };
+  for (const block of options.project.mainAudio ?? []) {
+    if (block.src !== '') add(`main:${block.id}`, block.src);
   }
-  if (el.readyState >= 1 && !el.seeking) {
-    const drift = Math.abs(el.currentTime - voice.sourceTime);
-    const sinceSeek = performance.now() - (seekedAt.get(el) ?? -Infinity);
-    if (drift > RESYNC_DRIFT && sinceSeek > SEEK_COOLDOWN_MS) {
-      try {
-        el.currentTime = Math.max(0, voice.sourceTime);
-        seekedAt.set(el, performance.now());
-      } catch {
-        // 元数据未就绪时忽略，稍后再对时。
+  if (options.axis === 'main') {
+    for (const clip of options.clips) {
+      for (const block of clip.audio ?? []) {
+        if (block.src !== '') add(`clip:${clip.id}:${block.id}`, block.src);
       }
     }
+  } else if (options.clip !== null) {
+    for (const block of options.clip.audio ?? []) {
+      if (block.src !== '') add(`clip:${block.id}`, block.src);
+    }
   }
-  if (el.paused) void el.play().catch(() => undefined);
+  return plan;
 }
 
 /**
@@ -59,45 +57,24 @@ function applyVoice(el: HTMLAudioElement, voice: AudioVoice, playing: boolean): 
  * 空占位 / 未导入（src:''）不发声；主轨超过成片末段的部分不会播到。
  */
 export function useAudioPlayback(options: AudioPlaybackOptions): void {
-  const { axis, clip, project, clips, t, filmT, playing, filmPlaying, target } = options;
-  const poolRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const { axis, clip, clipStart = 0, project, clips, t, filmT, playing, filmPlaying, target } = options;
+  const engineRef = useRef<AudioEngine | null>(null);
+  if (engineRef.current === null) engineRef.current = new AudioEngine();
+  const engine = engineRef.current;
 
+  // 预热：轴 / 工程 / 片段 / 资产目标变化时，把该轴会播到的全部音频源提前挂好并预载。
   useEffect(() => {
-    const pool = poolRef.current;
+    engine.prewarm(buildPlan(options));
+  }, [engine, axis, project, clips, clip, clipStart, target]);
+
+  // 每帧同步当前应响的声音；离开块只暂停，不销毁元素。
+  useEffect(() => {
     const active = axis === 'main' ? filmPlaying : playing;
     const time = axis === 'main' ? filmT : t;
-    const voices = axis === 'main' ? voicesAtFilm(project, clips, time) : voicesAtClip(clip, time);
-    const alive = new Set<string>();
-    for (const voice of voices) {
-      const url = audioAssetUrl(target, voice.src);
-      if (url === null) continue;
-      alive.add(voice.key);
-      let el = pool.get(voice.key);
-      if (el === undefined) {
-        el = new Audio();
-        el.preload = 'auto';
-        pool.set(voice.key, el);
-      }
-      if (el.dataset.src !== url) {
-        el.dataset.src = url;
-        el.src = url;
-        el.load();
-        seekedAt.delete(el);
-      }
-      applyVoice(el, voice, active);
-    }
-    for (const [key, el] of pool) {
-      if (alive.has(key)) continue;
-      releaseElement(el);
-      pool.delete(key);
-    }
+    const voices: AudioVoice[] =
+      axis === 'main' ? voicesAtFilm(project, clips, time) : voicesAtClipPreview(project, clip, clipStart, time);
+    engine.sync(voices, active, 1);
   });
 
-  useEffect(() => {
-    const pool = poolRef.current;
-    return () => {
-      for (const el of pool.values()) releaseElement(el);
-      pool.clear();
-    };
-  }, []);
+  useEffect(() => () => engine.dispose(), [engine]);
 }

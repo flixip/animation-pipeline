@@ -1,10 +1,10 @@
 // 侧栏读哪份场景：编辑草稿优先（与画布同源），否则显隐按钮会按已提交旧值发同一个编辑。
 import { describe, expect, it } from 'vitest';
-import { sideStateOf } from '../../host/paint/docks/paint-side-model.ts';
+import { sideStateOf, sideViewFor } from '../../host/paint/docks/paint-side-model.ts';
 import type { SceneState } from '../../host/scene-store.ts';
 import type { Prototype } from '../../contract/schema/prototype.ts';
 
-const proto = (kind: string) => ({ kind }) as unknown as Prototype;
+const proto = (kind: string, engine: 'fig' | 'code' = 'fig') => ({ kind, engine }) as unknown as Prototype;
 
 function stateWith(list: readonly Prototype[]): SceneState {
   return {
@@ -36,5 +36,21 @@ describe('绘画侧栏 · 场景取数', () => {
     expect(sideStateOf(state, { current: null, found: { proto: proto('a') } })).toBe(state);
     expect(sideStateOf(state, { current: 'a', found: null })).toBe(state);
     expect(sideStateOf(empty, { current: 'missing', found: { proto: proto('missing') } })).toBe(empty);
+  });
+});
+
+describe('绘画侧栏 · 程序化实例不进图层选择器', () => {
+  it('code 素材：点选请求 layers 也留在 assets；requested 为 assets 原样返回', () => {
+    const state = stateWith([proto('cube-pilot', 'code'), proto('blank', 'fig')]);
+    expect(sideViewFor(state, 'cube-pilot', 'layers')).toBe('assets');
+    expect(sideViewFor(state, 'cube-pilot', 'assets')).toBe('assets');
+  });
+
+  it('fig 素材仍进图层；无场景 / 未找到素材时保留请求视图', () => {
+    const state = stateWith([proto('cube-pilot', 'code'), proto('blank', 'fig')]);
+    expect(sideViewFor(state, 'blank', 'layers')).toBe('layers');
+    expect(sideViewFor(state, 'missing', 'layers')).toBe('layers');
+    expect(sideViewFor(stateWith([]), 'cube-pilot', 'layers')).toBe('layers');
+    expect(sideViewFor(state, null, 'layers')).toBe('layers');
   });
 });

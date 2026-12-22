@@ -1,7 +1,7 @@
-// B1a2 · 程序化引擎：导出形状、能力表全量校验、源码门禁、draw/measure 接线
+// B1a2 · 程序化引擎：导出形状、控制面校验、源码门禁、draw/measure 接线
 //
 // 这一批只测"能不能被安全地装进片子"，不测"画得好不好看"：
-//   · 坏 actions 必须在**加载期**被拒（B11），不许拖到渲染；
+//   · 坏 properties / bindings / actions 必须在加载期被拒；
 //   · `measure` 缺省就等于给定的盒子，给了就必须是有限、非负；
 //   · `draw` 只收 (raster, box, spec)，不收 `t`——给了 t 就多一条属性组覆盖不到的通道。
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -74,7 +74,7 @@ const instantiated = (id: string, spec: Record<string, unknown>, box = { x: 0, y
 
 const loaderOf = (source: string, module: unknown) => async () => ({ source, module });
 
-describe('导出形状 · 只认 spec / draw / measure / actions', () => {
+describe('导出形状 · 只认 spec / draw / measure / properties / bindings / actions / inspect', () => {
   it('正常模块能过，draw 拿到的 box 是局部的、spec 是默认值', () => {
     const { module, seen } = spyModule();
     const material = createCode(codeProto(), module);
@@ -159,65 +159,55 @@ describe('measure · 缺省就是给定盒子，给了就必须是合法盒子',
   });
 });
 
-describe('能力表 · 坏 actions 停在加载期（B11）', () => {
-  const withActions = (actions: unknown[]) => ({ draw: () => {}, actions });
+describe('控制面 · 坏 properties / bindings / actions 停在加载期', () => {
+  const props = {
+    yaw: { label: '偏航', default: 0, min: -180, max: 180, unit: 'deg' },
+    pitch: { label: '俯仰', default: 26, min: 0, max: 70 },
+    static: { label: '不可写', default: 1, writable: false },
+  };
+  const withControls = (patch: Record<string, unknown>) => ({ draw: () => {}, ...patch });
+  const turn = { id: 'turn', label: '转', dur: 2, writes: ['yaw'], expr: (_t: number, base: Record<string, number>) => ({ yaw: (base.yaw ?? 0) + 90 }) };
 
-  it('正常动作变成 ActionSpec：name / writes / params 齐', () => {
+  it('合法声明被保留并补默认值', () => {
     const material = createCode(
       codeProto(),
-      withActions([{ name: 'pulse', params: { amp: 1 }, writes: ['shape'] }]),
+      withControls({
+        properties: props,
+        bindings: [{ event: 'drag', props: { yaw: { scale: 0.5 }, pitch: { scale: 0.5, axis: 'y' } } }],
+        actions: [turn],
+      }),
     );
-    expect(material.actions.map((action) => action.name)).toEqual(['pulse']);
-    expect(material.actions[0]?.writes).toEqual(['shape']);
-    expect(material.actions[0]?.params.safeParse({ amp: 2 }).success).toBe(true);
-    expect(material.actions[0]?.params.safeParse({ amp: 2, nope: 1 }).success).toBe(false);
+    expect(Object.keys(material.properties)).toEqual(['yaw', 'pitch', 'static']);
+    expect(material.properties.yaw).toMatchObject({ label: '偏航', type: 'number', continuous: true, default: 0 });
+    expect(material.bindings[0]).toEqual({
+      event: 'drag',
+      target: 'self',
+      props: { yaw: { scale: 0.5, axis: 'x' }, pitch: { scale: 0.5, axis: 'y' } },
+    });
+    expect(material.actions[0]).toMatchObject({ id: 'turn', label: '转', dur: 2, lockDur: false, writes: ['yaw'] });
   });
 
-  it('重名拒', () => {
-    expect(() =>
-      createCode(codeProto(), withActions([
-        { name: 'pulse', writes: ['shape'] },
-        { name: 'pulse', writes: ['shape'] },
-      ])),
-    ).toThrow(/重名/);
+  it('属性缺 default / 范围反了 / 类型未知都拒', () => {
+    expect(() => createCode(codeProto(), withControls({ properties: { a: { label: 'A' } } }))).toThrow(/缺 default/);
+    expect(() => createCode(codeProto(), withControls({ properties: { a: { default: 1, min: 2, max: 1 } } }))).toThrow(/min 不能大于 max/);
+    expect(() => createCode(codeProto(), withControls({ properties: { a: { default: 1, type: 'string' } } }))).toThrow(/number/);
   });
 
-  it('未知属性组拒，且把七组都列出来', () => {
-    expect(() => createCode(codeProto(), withActions([{ name: 'pulse', writes: ['glow'] }]))).toThrow(
-      /position \/ shape \/ opacity/,
-    );
+  it('绑定只许引用已声明、可写、连续的属性；事件形状错误拒', () => {
+    expect(() => createCode(codeProto(), withControls({ bindings: [{ event: 'drag', props: { nope: { scale: 1 } } }] }))).toThrow(/未声明/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'drag', props: { static: { scale: 1 } } }] }))).toThrow(/只读/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'wheel', props: { yaw: { scale: 1 } } }] }))).toThrow(/drag \/ click/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'click', action: 'turn' }], actions: [turn] }))).not.toThrow();
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'click' }] }))).toThrow(/action id/);
   });
 
-  it('writes 为空数组拒', () => {
-    expect(() => createCode(codeProto(), withActions([{ name: 'pulse', writes: [] }]))).toThrow(
-      /非空数组/,
-    );
-  });
-
-  it('params 里带函数拒（参数只能是纯数据）', () => {
-    expect(() =>
-      createCode(codeProto(), withActions([{ name: 'pulse', params: { on: () => {} }, writes: ['shape'] }])),
-    ).toThrow(/纯数据/);
-  });
-
-  it('params 里循环引用拒', () => {
-    const loop: Record<string, unknown> = {};
-    loop.self = loop;
-    expect(() => createCode(codeProto(), withActions([{ name: 'pulse', params: loop, writes: ['shape'] }]))).toThrow(
-      /循环引用/,
-    );
-  });
-
-  it('能力名撞通用动词拒（那条路由账本分派）', () => {
-    expect(() => createCode(codeProto(), withActions([{ name: 'move', writes: ['position'] }]))).toThrow(
-      /通用动词/,
-    );
-  });
-
-  it('能力项多一个键拒', () => {
-    expect(() =>
-      createCode(codeProto(), withActions([{ name: 'pulse', writes: ['shape'], dur: 1 }])),
-    ).toThrow(/dur/);
+  it('动作：重名 / writes 未声明 / 非连续 / 缺 expr / 缺 dur 都拒', () => {
+    expect(() => createCode(codeProto(), withControls({ properties: props, actions: [turn, turn] }))).toThrow(/重名/);
+    expect(() => createCode(codeProto(), withControls({ actions: [{ ...turn, writes: ['nope'] }] }))).toThrow(/未声明/);
+    expect(() => createCode(codeProto(), withControls({ properties: { z: { default: 0, continuous: false } }, actions: [{ ...turn, writes: ['z'] }] }))).toThrow(/离散/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, actions: [{ ...turn, expr: 1 }] }))).toThrow(/expr/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, actions: [{ ...turn, dur: 0 }] }))).toThrow(/dur/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, actions: [{ ...turn, extra: 1 }] }))).toThrow(/extra/);
   });
 });
 
@@ -288,8 +278,9 @@ describe('加载期 · loader 是外部给的，文件系统不归 runtime', () 
       const source = [
         'export default {',
         '  spec: { len: 10 },',
-        '  draw(ctx, box, spec) { ctx.rect(0, 0, spec.len, box.h, "#123456"); },',
-        '  actions: [{ name: "grow", params: { to: 10 }, writes: ["shape"] }],',
+        '  properties: { len: { label: "边长", default: 10, min: 1, max: 100 } },',
+        '  draw(ctx, box, spec, view) { ctx.rect(0, 0, view.props.len, box.h, "#123456"); },',
+        '  actions: [{ id: "grow", label: "长", dur: 1, writes: ["len"], expr: (t, base) => ({ len: base.len + 10 * t }) }],',
         '};',
       ].join('\n');
       writeFileSync(file, source, 'utf8');
@@ -303,7 +294,8 @@ describe('加载期 · loader 是外部给的，文件系统不归 runtime', () 
       const { raster, ops } = recorder();
       material.draw(raster, instantiated('A', {}));
       expect(ops).toContain('rect 0,0,10,60 #123456');
-      expect(material.actions.map((action) => action.name)).toEqual(['grow']);
+      expect(material.actions.map((action) => action.id)).toEqual(['grow']);
+      expect(material.properties.len).toMatchObject({ default: 10 });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
