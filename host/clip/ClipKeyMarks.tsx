@@ -1,7 +1,7 @@
 // 时间轴存在块上的「全局关键帧行」：一帧 = 某一时刻实例的全部状态快照。
 // 动作起止帧、手动属性帧、基础/骨姿态帧都是同一种普通帧：同一时刻只有一颗同样的菱形，
 // 都可选中 / 拖动 / 删除；每条线自己的段用圆点标出（在各 lane 里画）。
-// 锁帧：两颗帧用一条金色虚线连起来并带「锁」标记；Ctrl 点选两帧后可锁 / 解锁。
+// 锁帧：两颗帧用一条金色虚线连起来并带锁形图标；Ctrl 点选两帧后可锁 / 解锁。
 import type { ClipInstance } from '../../contract/schema/clip-core.ts';
 import type { GlobalKeyMark } from '../../contract/key-marks.ts';
 
@@ -40,7 +40,14 @@ export function ClipKeyMarks({
             style={{ left: lock.a * pps, width }}
             title={`锁帧 ${lock.a}–${lock.b}s：两帧间隔固定，拖动任一端整组平移`}
           >
-            {width >= 22 ? <i className="clip-tl-frame-lock-tag">锁</i> : null}
+            {width >= 22 ? (
+              <i className="clip-tl-frame-lock-tag" aria-hidden="true">
+                <svg width="8" height="8" viewBox="0 0 10 10" fill="none" focusable="false">
+                  <path d="M3 4.2V3a2 2 0 0 1 4 0v1.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  <rect x="1.8" y="4.2" width="6.4" height="4.6" rx="1.2" fill="currentColor" />
+                </svg>
+              </i>
+            ) : null}
           </span>
         );
       })}

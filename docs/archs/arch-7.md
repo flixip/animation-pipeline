@@ -540,7 +540,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 - 新增 `host/clip/useClipFrameSelection.ts`：`selectedKey`（主选中 = 最后选中的帧）、`selectedKeys`（最多两帧），删除 / 切换实例后自动过滤已不存在的帧。
 - 新增 `host/clip/ClipToast.tsx`：`useClipToast` + `ClipToast`，右下角 `position: fixed`，3.6s 自动消失，`info / warn`，`data-testid="clip-toast"`。`ClipShell` 持有 toast，经 `ClipTimeline.onNotify` / `ClipInspector.onNotify -> ProcSection.onNotify` 把拖帧、动作溢出等错误改为 toast（无 `onNotify` 时保留原内联提示兜底）。
 - 新增 `host/clip/ClipFrameLockButton.tsx`：时间轴工具栏 `clip-lock-frames`，恰好选中两帧才可用，点击 `toggleFrameLock` 并提交 `锁帧 a–b s（间隔固定）` / `解锁帧` + info toast。`ClipTimeline` 支持 Ctrl/Meta 点菱形切换多选（不启动拖动）、拖动时同步锁帧组多选。
-- `ClipKeyMarks.tsx` / `clip.css`：锁帧画金色虚线与「锁」标签，菱形加 `.locked` 金环；`ProcSection.tsx` 动作区标题改「动作 · 从播放头加动作」、按钮改「加动作 · <label>」，未锁溢出显示「自动缩到 X.XXs」并允许点击自动缩帧，已锁统一显示「锁帧」、溢出显示「超出（已锁帧）」且点击走 toast 报错；动作行 meta 换到第二行右对齐，避免按钮文案被挤成省略号。
+- `ClipKeyMarks.tsx` / `clip.css`：锁帧画金色虚线与锁形图标（10×10 金底、内嵌 8×8 内联 SVG，`currentColor`），菱形加 `.locked` 金环；`ProcSection.tsx` 动作区标题改「动作 · 从播放头加动作」、按钮改「加动作 · <label>」，未锁溢出显示「自动缩到 X.XXs」并允许点击自动缩帧，已锁统一显示「锁帧」、溢出显示「超出（已锁帧）」且点击走 toast 报错；动作行 meta 换到第二行右对齐，避免按钮文案被挤成省略号。
 - 浏览器验收（临时 `_lock-check` 副本 + 5175 writer，Playwright）：Ctrl 选 0.4/0.632 两帧 → 锁帧按钮 `data-locked=1`、虚线/锁标出现、toast「已锁帧」；拖 0.4 帧右移，两帧一起 `+0.12s`（0.52/0.752）间隔不变、多选跟随；解锁清空 `frameLocks`。锁动作起止帧 0.976/1.714 后拖起点，动作整段 `+0.169s` 且 `dur=0.738` 不变、yaw 块内键同步平移；已锁起止帧加 1.2s 动作报错 toast（右下 `warn`，`inline=null`）且不新增块；动作结束后 1.89s 未锁加动作自动缩到 `0.11s`；旧版拖帧越邻帧 toast「关键帧不能越过下一个关键帧…」已由 K13.2 允许跨帧取代。0 pageerror / console error，落盘一致。
 
 ---
@@ -559,11 +559,19 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 **动作定义 `lockDur` → 默认锁帧 = `frameLocks`**
 
 - `host/app/core-frame-locks.ts` 新增并导出 `addFrameLock(instance, a, b)`（幂等加锁对）与 `migrateActionLocks(instance)`（旧块 `lockDur:true` → 折成对应 `frameLocks` 对并删除块字段）；`normalizeLocks` 去重。导出数仍满足 ≤8 门禁。
-- `host/app/core-prop-edit.ts::bakeCoreAction`：`locked = action.lockDur || existingLocked`（`existingLocked = isFramePairLocked(instance, existing.at, existing.at + existing.dur)`）；溢出且 `locked` 抛 `动作「…」从 Xs 播 Ys 会超出实例存在区间 Zs（起止帧已锁定，不能自动缩帧）`；未锁溢出自动缩到 `available`；非溢出但已锁且最终时长变化也抛 `动作「…」起止帧已锁帧：不能改时长（先解锁帧）`。新动作块不再写 `lockDur`。落帧后 `if (action.lockDur || existingLocked) next = addFrameLock(next, start, end)`，时间轴直接显示已有锁帧虚线 / 锁标签 / 金环。
+- `host/app/core-prop-edit.ts::bakeCoreAction`：`locked = action.lockDur || existingLocked`（`existingLocked = isFramePairLocked(instance, existing.at, existing.at + existing.dur)`）；溢出且 `locked` 抛 `动作「…」从 Xs 播 Ys 会超出实例存在区间 Zs（起止帧已锁定，不能自动缩帧）`；未锁溢出自动缩到 `available`；非溢出但已锁且最终时长变化也抛 `动作「…」起止帧已锁帧：不能改时长（先解锁帧）`。新动作块不再写 `lockDur`。落帧后 `if (action.lockDur || existingLocked) next = addFrameLock(next, start, end)`，时间轴直接显示已有锁帧虚线 / 锁形图标 / 金环。
 - `host/clip/clip-doc.ts::parseClip` 读入时执行 `migrateClipLocks`（对含旧 `actionBlocks[].lockDur` 的实例调用 `migrateActionLocks`），用户现有 `projects/proc-cube` 的「111」动作刷新后即迁移为 `frameLocks:[{a:1.712,b:2.712}]`、块上无 `lockDur`。
 - `host/clip/ProcSection.tsx`：`locked = action.lockDur || existingLocked`，meta 文案 `· 锁帧` / `· 超出（已锁帧）`，时长输入在默认锁或已有锁时禁用。`host/clip/ClipBlock.tsx` 动作带 `data-lock-dur` 只按 `frameLocks` 是否覆盖起止对计算，不再读块级 `lockDur`。
 
 **测试与验收**
 
 - 6 个目标测试文件 85 tests 通过：`tests/host/core-frames.test.ts`（跨帧、动作起点跨区间手动帧、默认 `lockDur` 折成 `frameLocks`）、`tests/host/frame-locks.test.ts`（锁帧组跨帧、撞已有帧 / 越界拒绝、旧 `lockDur` 迁移）、`tests/unit/core-prop-edit.test.ts`（溢出自动缩帧、`lockDur` 溢出拒绝、正常时生成 `frameLocks`）、`tests/host/core-edit.test.ts`、`tests/host/clip-drag.test.ts`、`tests/host/clip-beat.test.ts`；`npm run check:types` 与 `node tools/check-size.mjs` 通过。
-- 浏览器实测（临时 `_frame2-check` 副本 + 5175 writer，Playwright）：旧 `proc-cube` 读入后 `frameLocks:[{a:1.712,b:2.712}]`、块无 `lockDur`，时间轴立即出现 `[data-testid="clip-frame-lock"]` 金色虚线 +「锁」标签 + 两端金环菱形，右栏动作行显示「31 帧 · 锁帧」且时长输入禁用；拖默认锁帧起点整段 `+0.2s`（`at 1.712→1.912`、`dur` 保持 1）、yaw 键同步平移、锁标仍在；把 0.447s 普通帧拖过 0.645/0.838/1.011 到 1.1s，旧帧消失、新帧保留原 x=618.73 状态、其余帧留在原地、键列表保持升序，动作块与 `frameLocks` 不受影响；落盘一致、0 pageerror / console error。验收后已清理临时副本与 5175 writer，`projects/proc-cube` 未写盘。
+- 浏览器实测（临时 `_frame2-check` 副本 + 5175 writer，Playwright）：旧 `proc-cube` 读入后 `frameLocks:[{a:1.712,b:2.712}]`、块无 `lockDur`，时间轴立即出现 `[data-testid="clip-frame-lock"]` 金色虚线 + 锁形图标 + 两端金环菱形，右栏动作行显示「31 帧 · 锁帧」且时长输入禁用；拖默认锁帧起点整段 `+0.2s`（`at 1.712→1.912`、`dur` 保持 1）、yaw 键同步平移、锁标仍在；把 0.447s 普通帧拖过 0.645/0.838/1.011 到 1.1s，旧帧消失、新帧保留原 x=618.73 状态、其余帧留在原地、键列表保持升序，动作块与 `frameLocks` 不受影响；落盘一致、0 pageerror / console error。验收后已清理临时副本与 5175 writer，`projects/proc-cube` 未写盘。
+
+---
+
+## K13.3 · 锁帧标签换成 SVG 锁图标（2026-12-23）
+
+用户要求「把这个锁换成 svg」。`host/clip/ClipKeyMarks.tsx` 把锁帧虚线中点的 `<i class="clip-tl-frame-lock-tag">锁</i>` 换成 8×8 内联 SVG（`viewBox="0 0 10 10"`，`currentColor` 锁梁 path + 锁体 rect）；`host/clip/clip.css` 把 `.clip-tl-frame-lock-tag` 由文字标签改为 10×10 金底图标容器（`inline-flex` 居中、`top:-5px`、`line-height:0`），锁帧虚线、端点金环、`title` 提示、锁帧交互均未改。
+
+浏览器验收（`_lock-svg-check` 副本 + 5175 writer，Playwright 2x）：`[data-testid="clip-frame-lock"]` 内 `.clip-tl-frame-lock-tag` 含 `<svg>`、无文字、10×10 CSS 盒，锁图标完整可辨，0 pageerror / console error。截图归档 `impl-clip-lock-svg-tag.png`、`impl-clip-lock-svg-tag-zoom.png`。

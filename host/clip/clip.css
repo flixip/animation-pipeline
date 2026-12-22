@@ -1346,15 +1346,19 @@
 .clip-tl-frame-lock-tag {
   position: absolute;
   left: 50%;
-  top: -6px;
+  top: -5px;
   transform: translateX(-50%);
-  padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  padding: 0;
   border-radius: 2px;
   background: #f0a43c;
   color: #20160a;
   font-style: normal;
-  font-size: 8px;
-  line-height: 10px;
+  line-height: 0;
 }
 /* 两端热区（旧 .life-edge）：贴块内左右缘 6px，hover/选中显形；z 低于 ♦，端点关键帧仍可拖 */
 .clip-tl-edge {
