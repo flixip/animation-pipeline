@@ -20,7 +20,7 @@ function nearOrThrow(at: number, beats: readonly number[], label: string): { bea
   return near;
 }
 
-/** 把某实例的某颗姿态关键帧对齐到最近拍点（限定在实例存在区间内），不越过相邻帧（moveCorePoseKey 校验）。 */
+/** 把某实例的某颗姿态关键帧对齐到最近拍点（限定在实例存在区间内），叠到已有帧上时由 moveCorePoseKey 拒绝。 */
 export function alignPoseKeyToBeat(
   clip: ClipCore,
   instanceId: string,

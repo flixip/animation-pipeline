@@ -12,10 +12,57 @@ type FrameLock = FrameLocks[number];
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= T_EPS;
 
-const normalizeLocks = (locks: readonly FrameLock[]): FrameLocks =>
-  locks
+const normalizeLocks = (locks: readonly FrameLock[]): FrameLocks => {
+  const sorted = locks
     .map((lock) => ({ a: Math.min(lock.a, lock.b), b: Math.max(lock.a, lock.b) }))
     .sort((x, y) => x.a - y.a || x.b - y.b);
+  const out: FrameLocks = [];
+  for (const lock of sorted) {
+    const prev = out.at(-1);
+    if (prev !== undefined && near(prev.a, lock.a) && near(prev.b, lock.b)) continue;
+    out.push(lock);
+  }
+  return out;
+};
+
+/** 给两颗已有帧加一条锁关系（幂等，不修改入参）；动作默认锁帧也走这一份数据。 */
+export function addFrameLock(instance: ClipInstance, aInput: number, bInput: number): ClipInstance {
+  const a = round4(finite(aInput, '锁帧端点 a'));
+  const b = round4(finite(bInput, '锁帧端点 b'));
+  if (near(a, b)) throw new CoreEditError('锁帧需要选两个不同时刻的帧');
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  if (isFramePairLocked(instance, lo, hi)) return instance;
+  const next: ClipInstance = {
+    ...instance,
+    frameLocks: normalizeLocks([...(instance.frameLocks ?? []), { a: lo, b: hi }]),
+  };
+  return next;
+}
+
+/**
+ * 兼容迁移：旧动作块上的 `lockDur`（动作定义默认锁时长）统一折成 frameLocks 起止帧锁，
+ * 之后拖动、展示、溢出判断都只认 frameLocks，不再保留第二套动作级锁定。
+ */
+export function migrateActionLocks(instance: ClipInstance): ClipInstance {
+  const blocks = instance.actionBlocks;
+  if (blocks === undefined || !blocks.some((block) => block.lockDur === true)) return instance;
+  let locks: FrameLocks = [...(instance.frameLocks ?? [])];
+  const nextBlocks = blocks.map((block) => {
+    if (block.lockDur !== true) return block;
+    const a = round4(block.at);
+    const b = round4(block.at + block.dur);
+    if (b > a + T_EPS && !locks.some((lock) => near(lock.a, a) && near(lock.b, b))) {
+      locks = [...locks, { a, b }];
+    }
+    const { lockDur: _legacy, ...rest } = block;
+    return rest;
+  });
+  const next: ClipInstance = { ...instance, actionBlocks: nextBlocks };
+  if (locks.length > 0) next.frameLocks = normalizeLocks(locks);
+  else delete (next as { frameLocks?: FrameLocks }).frameLocks;
+  return next;
+}
 
 /** 当前实例是否已经锁住了这两颗帧（忽略 a/b 顺序）。 */
 export function isFramePairLocked(instance: ClipInstance, aInput: number, bInput: number): boolean {

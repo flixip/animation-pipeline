@@ -134,12 +134,46 @@ describe('统一帧 · 拖帧整套状态一起走，动作起止帧同为普通
     expect(cube.motion?.base?.y?.find((key) => key.t === 1.8)?.v).toBe(77);
   });
 
-  it('普通帧拖动会拒绝越过相邻帧；动作端点拖动不改写锁时长块的区间', () => {
-    expect(() => moveCorePoseKey(clipOf(), 'cube', 1, 2)).toThrow(/越过下一个关键帧/);
-    expect(() => moveCorePoseKey(clipOf(), 'cube', 1, 0)).toThrow(/越过前一个关键帧/);
-    const locked = clipOf();
-    (locked.instances[0]!.actionBlocks![0] as { lockDur?: boolean }).lockDur = true;
-    expect(() => moveCorePoseKey(locked, 'cube', 1, 1.4)).toThrow(/锁定了时长/);
+  it('普通帧可以跨过其他帧：只把这一帧的状态搬到目标时刻，其他帧留在原地', () => {
+    const full = writeCorePoseKey(clipOf(), 'cube', 0.5, { base: { x: 77 } });
+    const moved = moveCorePoseKey(full, 'cube', 0.5, 2.5);
+    const cube = cubeOf(moved);
+    expect(coreKeyTimes(cube)).toEqual([0, 1, 2, 2.5, 3]);
+    expect(cube.motion?.base?.x?.find((key) => key.t === 2.5)?.v).toBe(77);
+    expect(cube.motion?.base?.x?.find((key) => key.t === 0.5)).toBeUndefined();
+    expect(cube.motion?.base?.x?.find((key) => key.t === 0)?.v).toBe(10);
+    expect(cube.motion?.base?.x?.find((key) => key.t === 2)?.v).toBe(30);
+    const back = moveCorePoseKey(moved, 'cube', 2.5, 0.25);
+    expect(coreKeyTimes(cubeOf(back))).toEqual([0, 0.25, 1, 2, 3]);
+    expect(cubeOf(back).motion?.base?.x?.find((key) => key.t === 0.25)?.v).toBe(77);
+  });
+
+  it('动作起止帧不能互相跨过，也不能叠在已有帧同一时刻', () => {
+    expect(() => moveCorePoseKey(clipOf(), 'cube', 1, 2.2)).toThrow(/起止帧不能互相跨过/);
+    expect(() => moveCorePoseKey(clipOf(), 'cube', 0, 2)).toThrow(/已有帧/);
+  });
+
+  it('拖动作起点跨过区间里的手动帧：手动帧留在原地，动作内部采样键才按比例映射', () => {
+    const seeded = writeCorePoseKey(clipOf(), 'cube', 1, { base: { x: 11 } });
+    const manual = writeCorePropKey(seeded, 'cube', 1.5, 'yaw', 77);
+    const moved = moveCorePoseKey(manual, 'cube', 1, 1.7);
+    const cube = cubeOf(moved);
+    expect(coreKeyTimes(cube)).toEqual([0, 1.5, 1.7, 2, 3]);
+    expect(cube.actionBlocks?.[0]).toMatchObject({ at: 1.7, dur: 0.3 });
+    expect(cube.propTracks?.yaw?.find((key) => key.t === 1.5)?.v).toBe(77);
+    expect(cube.motion?.base?.x?.find((key) => key.t === 1.5)).toBeDefined();
+    expect(cube.motion?.base?.x?.find((key) => key.t === 1.7)?.v).toBe(11);
+  });
+
+  it('动作定义 lockDur 先加动作再折成 frameLocks 起止锁（不再写块级 lockDur），拖动整段平移', () => {
+    const lockedAction: ActionWrap = { ...throwIdle, lockDur: true };
+    const baked = bakeCoreAction(clipOf(), 'cube', lockedAction, 4, 30, 1);
+    const cube = cubeOf(baked);
+    expect(cube.frameLocks).toEqual([{ a: 4, b: 5 }]);
+    expect(cube.actionBlocks?.find((block) => block.actionId === 'idle')?.lockDur).toBeUndefined();
+    const moved = cubeOf(moveCorePoseKey(baked, 'cube', 4, 3.8));
+    expect(moved.actionBlocks?.find((block) => block.actionId === 'idle')).toMatchObject({ at: 3.8, dur: 1 });
+    expect(moved.frameLocks).toEqual([{ a: 3.8, b: 4.8 }]);
   });
 });
 

@@ -126,7 +126,7 @@ describe('动作烘焙进 propTracks · bakeCoreAction', () => {
     expect(yaw.find((key) => key.t === 3.5)?.v).toBe(99);
   });
 
-  it('超出存在区间时未锁帧自动缩到剩余时长；锁时长则拒绝并说明原因；帧数公式一致', () => {
+  it('超出存在区间时未锁帧自动缩到剩余时长；动作定义锁时长则拒绝；锁时长的动作走 frameLocks', () => {
     const shrunk = bakeCoreAction(clipOf(), 'cube', turn, 4, 30, 2);
     const cube = instOf(shrunk);
     expect(cube.actionBlocks?.[0]).toMatchObject({ at: 4, dur: 1 });
@@ -134,6 +134,9 @@ describe('动作烘焙进 propTracks · bakeCoreAction', () => {
     expect(cube.propTracks?.yaw?.at(-1)).toEqual({ t: 5, v: 90 });
     const locked = { ...turn, lockDur: true };
     expect(() => bakeCoreAction(clipOf(), 'cube', locked, 4, 30, 2)).toThrow(/超出实例存在区间.*锁定/);
+    const bakedLocked = bakeCoreAction(clipOf(), 'cube', locked, 0.5, 30, 2);
+    expect(instOf(bakedLocked).frameLocks).toEqual([{ a: 0.5, b: 2.5 }]);
+    expect(instOf(bakedLocked).actionBlocks?.[0]).not.toHaveProperty('lockDur');
     expect(actionFrameCount(2, 30)).toBe(61);
     expect(actionFrameCount(4, 30)).toBe(121);
     expect(actionFrameCount(0, 30)).toBe(0);

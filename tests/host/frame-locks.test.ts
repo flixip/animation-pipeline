@@ -108,20 +108,24 @@ describe('锁帧 · 拖帧整组平移、间隔固定', () => {
     expect(cube.frameLocks).toEqual([{ a: 1.2, b: 2.2 }]);
   });
 
-  it('锁帧组不能越过其他帧，也不能被推到存在区间外', () => {
+  it('锁帧组可以跨过其他帧；但撞到已有帧或推出存在区间仍拒绝', () => {
     let clip = clipOf();
     clip = { ...clip, instances: [toggleFrameLock(instOf(clip), 1, 2)] };
-    expect(() => moveCorePoseKey(clip, 'cube', 1, 2)).toThrow(/越过下一个关键帧/);
+    const crossed = moveCorePoseKey(clip, 'cube', 2, 3.2);
+    expect(coreKeyTimes(instOf(crossed))).toEqual([0, 2.2, 3, 3.2]);
+    expect(instOf(crossed).actionBlocks?.[0]).toMatchObject({ at: 2.2, dur: 1 });
+    expect(() => moveCorePoseKey(clip, 'cube', 1, 2)).toThrow(/已有帧/);
     expect(() => moveCorePoseKey(clip, 'cube', 1, 4.2)).toThrow(/超出实例存在区间/);
   });
 
-  it('lockDur 动作起止帧锁在一起时可整体平移（时长不变），没锁帧时仍拒绝改时长', () => {
+  it('旧动作块 lockDur 迁移成 frameLocks 起止锁，拖动整段平移且不再保留块级 lockDur', () => {
     const base = clipOf();
     base.instances[0]!.actionBlocks![0]!.lockDur = true;
-    const lockedClip = { ...base, instances: [toggleFrameLock(instOf(base), 1, 2)] };
-    const moved = moveCorePoseKey(lockedClip, 'cube', 1, 1.2);
-    expect(instOf(moved).actionBlocks?.[0]).toMatchObject({ at: 1.2, dur: 1 });
-    expect(() => moveCorePoseKey(base, 'cube', 1, 1.2)).toThrow(/锁定了时长/);
+    const moved = moveCorePoseKey(base, 'cube', 1, 1.2);
+    const cube = instOf(moved);
+    expect(cube.actionBlocks?.[0]).toMatchObject({ at: 1.2, dur: 1 });
+    expect(cube.actionBlocks?.[0]?.lockDur).toBeUndefined();
+    expect(cube.frameLocks).toEqual([{ a: 1.2, b: 2.2 }]);
   });
 
   it('删掉锁帧中的一帧：只解除涉及它的锁，另一帧保留为普通帧', () => {

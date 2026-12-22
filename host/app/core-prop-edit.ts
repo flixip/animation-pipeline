@@ -6,7 +6,8 @@
 //     actionBlocks 只是这组关键帧的可视分组（记录来源、局部 at/dur、写入属性与锁时长），不是独立数据源；
 //   · 动作起止就是普通全局帧：移动 / 删除起止帧统一走 core-frames 的 moveFrame / removeFrame，不提供独立拖拽入口；
 //   · 同一实例上写入属性有交集的动作块不能时间重叠（互斥）；写不同属性的动作块可同时存在（分到多条动作带）；
-//   · 动作超出存在区间：未锁帧时自动缩到剩余时长；动作锁定 / 起止帧已锁时拒绝并提示。
+//   · 动作超出存在区间：未锁帧时自动缩到剩余时长；已锁帧（或动作定义锁时长）拒绝并提示。
+//   · 动作定义 `lockDur` 不再另存一套块锁：加完动作后统一折成 frameLocks 锁住它的起止帧（可见锁标志）。
 import type { CoreActionBlock } from '../../contract/schema/clip-action-block.ts';
 import type {
   ClipCore,
@@ -18,7 +19,7 @@ import type { ActionBake, ActionWrap } from '../../contract/types.ts';
 import { bakeAction } from '../../runtime/action-wrap.ts';
 import { evaluateInstanceProps } from '../../runtime/core-eval.ts';
 import { CoreEditError, MIN_DUR, T_EPS, finite, round4 } from './core-errors.ts';
-import { isFramePairLocked } from './core-frame-locks.ts';
+import { addFrameLock, isFramePairLocked, migrateActionLocks } from './core-frame-locks.ts';
 import { snapshotFrame } from './core-frames.ts';
 
 const findInstance = (clip: ClipCore, instanceId: string): ClipInstance => {
@@ -162,7 +163,7 @@ export function writeCorePropKey(
   value: number,
   defaults?: Readonly<Record<string, number>>,
 ): ClipCore {
-  const instance = findInstance(input, instanceId);
+  const instance = migrateActionLocks(findInstance(input, instanceId));
   const t = checkedLocalT(instance, localT);
   finite(value, `属性 ${propId}`);
   const existing = instance.propTracks?.[propId];
@@ -189,17 +190,18 @@ export function bakeCoreAction(
   dur: number,
   defaults?: Readonly<Record<string, number>>,
 ): ClipCore {
-  const instance = findInstance(input, instanceId);
+  const instance = migrateActionLocks(findInstance(input, instanceId));
   const start = checkedLocalT(instance, localT);
   finite(dur, `动作「${action.id}」时长`);
   if (!(dur > 0)) throw new CoreEditError(`动作「${action.id}」时长必须大于 0`);
   const blocks = instance.actionBlocks ?? [];
   const existing = blocks.find((item) => item.actionId === action.id && Math.abs(item.at - start) <= T_EPS);
+  const existingLocked = existing !== undefined && isFramePairLocked(instance, existing.at, existing.at + existing.dur);
   const available = round4(instance.existence.dur - start);
   let blockDur = round4(dur);
+  const locked = action.lockDur || existingLocked;
   if (round4(start + blockDur) > round4(instance.existence.dur) + T_EPS) {
-    const existingLocked = existing !== undefined && isFramePairLocked(instance, existing.at, existing.at + existing.dur);
-    if (action.lockDur || existing?.lockDur === true || existingLocked) {
+    if (locked) {
       throw new CoreEditError(
         `动作「${action.label}」从 ${start}s 播 ${blockDur}s 会超出实例存在区间 ${instance.existence.dur}s（起止帧已锁定，不能自动缩帧）`,
       );
@@ -211,6 +213,9 @@ export function bakeCoreAction(
     }
     blockDur = available;
   }
+  if (existingLocked && existing !== undefined && Math.abs(blockDur - existing.dur) > T_EPS) {
+    throw new CoreEditError(`动作「${action.label}」起止帧已锁帧：不能改时长（先解锁帧）`);
+  }
   const end = round4(start + blockDur);
   const base = snapshotBase({ ...(defaults ?? {}), ...evaluateInstanceProps(instance, start) });
   const bake = bakeWrap(action, base, fps, blockDur);
@@ -221,7 +226,6 @@ export function bakeCoreAction(
     label: action.label,
     at: start,
     dur: blockDur,
-    ...(action.lockDur || existing?.lockDur ? { lockDur: true } : {}),
     writes: [...action.writes],
   };
   const ranges: (readonly [number, number])[] = existing === undefined
@@ -237,7 +241,10 @@ export function bakeCoreAction(
   current = snapshotFrame(current, start);
   current = snapshotFrame(current, end);
   const actionBlocks = sortBlocks([...blocks.filter((item) => item.id !== block.id), block]);
-  return replaceInstance(input, { ...current, actionBlocks });
+  let next: ClipInstance = { ...current, actionBlocks };
+  // 动作定义默认锁时长：先加动作（算出最终起止帧），再用同一套 frameLocks 锁住这两个帧。
+  if (action.lockDur || existingLocked) next = addFrameLock(next, start, end);
+  return replaceInstance(input, next);
 }
 
 /** 给定动作时长与帧率时烘焙会落多少帧（含首尾端点），与 bakeAction 同一公式。 */

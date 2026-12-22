@@ -172,18 +172,19 @@ describe('拖 ♦ 的吸附 · keySnapTargets / snapKeyTime / dragKeyTarget', ()
     expect(dragKeyTarget(clip, card, 1, -10, 90, step)).toBe(0);
   });
 
-  it('dragKeyTo：正常挪帧只改时间不改值；撞前 / 后一帧被拒，原 clip 不动', () => {
+  it('dragKeyTo：正常挪帧只改时间不改值，可跨帧；叠在已有帧上被拒，原 clip 不动', () => {
     const clip = keyedClip();
     const moved = dragKeyTo(clip, 'card', 1, 1.5);
     expect(coreKeyTimes(moved.instances[0]!)).toEqual([0, 1.5]);
     expect(moved.instances[0]?.motion?.base?.x?.find((key) => key.t === 1.5)?.v).toBe(200);
-    expect(() => dragKeyTo(clip, 'card', 1, 0)).toThrow(/越过前一个/);
+    expect(() => dragKeyTo(clip, 'card', 1, 0)).toThrow(/已有帧/);
 
-    // 再加一帧 t=2 变成 0 / 1 / 2 三帧：中间的 1 往右/往左都会被邻帧挡住
+    // 再加一帧 t=2 变成 0 / 1 / 2 三帧：中间的 1 可以跨过邻帧，正好落在邻帧时刻才拒绝
     const three = writeCorePoseKey(clip, 'card', 2, { base: { x: 300 } });
-    expect(() => dragKeyTo(three, 'card', 1, 2)).toThrow(/越过下一个/);
-    expect(() => dragKeyTo(three, 'card', 1, 0)).toThrow(/越过前一个/);
+    expect(() => dragKeyTo(three, 'card', 1, 2)).toThrow(/已有帧/);
+    expect(() => dragKeyTo(three, 'card', 1, 0)).toThrow(/已有帧/);
     expect(coreKeyTimes(dragKeyTo(three, 'card', 1, 1.5).instances[0]!)).toEqual([0, 1.5, 2]);
+    expect(coreKeyTimes(dragKeyTo(three, 'card', 0, 1.5).instances[0]!)).toEqual([1, 1.5, 2]);
     expect(coreKeyTimes(clip.instances[0]!)).toEqual([0, 1]);
   });
 });

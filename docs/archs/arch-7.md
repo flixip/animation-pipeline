@@ -483,9 +483,9 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 
 **仍保留的契约与拆件**
 
-- `contract/schema/clip-action-block.ts`：`CoreActionBlockSchema` `{ id, actionId, label, at, dur, lockDur?, writes, base? }`（strict；`at`/`dur` 为相对存在起点的局部秒，`writes` 非空且不重复；`base` 仅旧数据兼容、新烘焙不再写）；`ClipInstanceSchema` 校验 id 唯一、`at+dur <= existence.dur`，并拒绝同实例上 `writes` 有交集且时间重叠的动作块。
+- `contract/schema/clip-action-block.ts`：`CoreActionBlockSchema` `{ id, actionId, label, at, dur, lockDur?, writes, base? }`（strict；`at`/`dur` 为相对存在起点的局部秒，`writes` 非空且不重复；`base` / `lockDur` 仅旧数据兼容，新加动作不再写，动作定义锁时长改走 `frameLocks`）；`ClipInstanceSchema` 校验 id 唯一、`at+dur <= existence.dur`，并拒绝同实例上 `writes` 有交集且时间重叠的动作块。
 - `contract/prop-lanes.ts::layoutPropActionLanes(instance)`：把动作块排成并行动作带（时间重叠的块排不同带，同属性优先同带，否则首条空闲带 / 新开带；无动作块但有 `propTracks` 也返回 1 条空分组带）。自 K13 起每带只投影有实际值变化 / `hold` 的段与端点圆点，常量属性轨道不再抬高动作带。
-- `host/app/core-prop-edit.ts`：`bakeCoreAction` 从播放头按 fps 铺关键帧进 `propTracks`（区间内旧键覆盖、区间外保留），登记 / 更新同 `actionId + at` 的分组（不写 `base`），并对起止时刻补齐全状态帧；目标区间超出 `existence.dur` 时未锁自动缩到剩余可用时长（不足 `MIN_DUR=0.1s` 报错），已锁（`action.lockDur` / 已有块 `lockDur` / 已有起止帧被 `frameLocks` 锁住）抛 `CoreEditError` 拒绝自动缩帧；`writeCorePropKey` 首次建轨也补 `t=0` 与当前帧全状态快照。旧的 `moveCoreActionBlock / resizeCoreActionBlock` 随独立手柄一起删除；动作起止帧的移动 / 删除统一走 `host/app/frame-move.ts`。`patchCoreExistence` 仍拒绝把动作块或 `propTracks` 关键帧挤出存在区间。
+- `host/app/core-prop-edit.ts`：`bakeCoreAction` 从播放头按 fps 铺关键帧进 `propTracks`（区间内旧键覆盖、区间外保留），登记 / 更新同 `actionId + at` 的分组（不写 `base`），并对起止时刻补齐全状态帧；目标区间超出 `existence.dur` 时未锁自动缩到剩余可用时长（不足 `MIN_DUR=0.1s` 报错），已锁（动作定义 `action.lockDur` / 已有起止帧被 `frameLocks` 锁住）抛 `CoreEditError` 拒绝自动缩帧；动作定义 `lockDur: true` 按最终时长落帧后再用 `addFrameLock` 把起止帧写入 `frameLocks`（不再写块级 `lockDur`）；`writeCorePropKey` 首次建轨也补 `t=0` 与当前帧全状态快照。旧的 `moveCoreActionBlock / resizeCoreActionBlock` 随独立手柄一起删除；动作起止帧的移动 / 删除统一走 `host/app/frame-move.ts`。`patchCoreExistence` 仍拒绝把动作块或 `propTracks` 关键帧挤出存在区间。
 
 ---
 
@@ -500,7 +500,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 - `contract/prop-lanes.ts`：非动作块 owner 且值从未变化的属性轨道不占动作带；`PropActionLane` 圆点只取 `segments` 端点并集（动作首尾 + 块外手动属性键，块内 30fps 中间烘焙帧不画点）。
 - `contract/key-marks.ts`：`GlobalKeyMark` 只剩 `{ t }`，`globalKeyMarks(instance)` 直接映射 `coreKeyTimes`；无 kind / block 特殊身份。
 - 新增 `host/app/core-errors.ts`：`CoreEditError / MIN_DUR / T_EPS / round4 / finite`，切断 `core-edit ↔ core-frames` 循环依赖；`core-edit.ts` re-export `CoreEditError / MIN_DUR` 保持旧 import 兼容。
-- 新增 `host/app/core-frames.ts`：`sampleInstanceState / writePoseFrame / snapshotFrame / keyIndexAt / cleanMotionOf`（导出 interface `CoreFrameSample`）。`writePoseFrame` 在任意落帧补齐全状态（base 四路 + 全部已知骨 + 全部属性），再覆盖显式给出的 pose；已有帧补缺失通道但不动未给出通道的已有键值；属性快照只补缺键、不覆盖已有值（保留动作采样值与手改值）。移帧 / 删帧拆到 `host/app/frame-move.ts`：`moveFrame` 把 from 时刻整帧（motion + props + 动作起止）搬到 to，受全局相邻帧约束（不能越过前一帧 / 后一帧）；若 from 是动作块起止帧且未锁帧组，另一端固定、按比例伸缩该 block 区间并映射块内所有属性键；若处于 `frameLocks` 连通簇，则整簇平移、簇内间隔固定（簇同时移动动作起止两端、时长不变时 `lockDur` 也允许；单独改时长仍拒绝）；非动作块的属性键同步移动；旧数据动作端点若本来没有 motion 键，不额外合成 motion 键。`removeFrame` 删 t 上所有 motion / prop 键；若 t 是动作起止帧则连带删该 actionBlock 及区间内写入属性键，另一端 motion 帧若存在则保留为普通帧；涉及被删时刻的 `frameLocks` 同步清理。
+- 新增 `host/app/core-frames.ts`：`sampleInstanceState / writePoseFrame / snapshotFrame / keyIndexAt / cleanMotionOf`（导出 interface `CoreFrameSample`）。`writePoseFrame` 在任意落帧补齐全状态（base 四路 + 全部已知骨 + 全部属性），再覆盖显式给出的 pose；已有帧补缺失通道但不动未给出通道的已有键值；属性快照只补缺键、不覆盖已有值（保留动作采样值与手改值）。移帧 / 删帧拆到 `host/app/frame-move.ts`：`moveFrame` 把 from 时刻整帧（motion + props + 动作起止）搬到 to，**可以跨过其他帧**（只重排时间，其他帧留在原地）；只拒绝越界、落在已有帧同一时刻、动作起止帧互相跨过（时长 ≤ 0）、同属性动作块重叠；若 from 是动作块起止帧且不在锁帧簇里，另一端固定、按比例伸缩该 block 区间并映射块内采样键（区间里的其他手动全局帧留在原地，不被缩放带走）；若处于 `frameLocks` 连通簇，则整簇平移、簇内间隔固定；旧数据动作块 `lockDur` 由 `migrateActionLocks` 折成 `frameLocks`；非动作块的属性键同步移动；旧数据动作端点若本来没有 motion 键，不额外合成 motion 键。`removeFrame` 删 t 上所有 motion / prop 键；若 t 是动作起止帧则连带删该 actionBlock 及区间内写入属性键，另一端 motion 帧若存在则保留为普通帧；涉及被删时刻的 `frameLocks` 同步清理。
 - `host/app/core-edit.ts`：`writeCorePoseKey / moveCorePoseKey / removeCorePoseKey` 分别委托 `writePoseFrame / moveFrame / removeFrame`，旧 `upsertKey / TrackKey` helper 删除；`setCoreKeyEase` 仍只改 motion 键。
 
 **时间轴 UI**
@@ -516,7 +516,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 
 **边界**
 
-- 动作起止帧拖动 = 另一端固定、伸缩区间；锁定动作 `lockDur` 拒绝拖起止帧。
+- 动作起止帧拖动 = 另一端固定、伸缩区间；动作定义 `lockDur` 在加动作后折成 `frameLocks` 起止锁，拖动整段平移、时长不变（与手动锁帧同一套）。
 - 删除动作起止帧 = 删除该动作块及区间键并保留另一端普通帧。
 - 动作带内部中间 30fps 烘焙键保留为真实数据（求值使用），但视觉不画点、不作为独立选中目标；如后续需要单独编辑中间键，走展开视图而不恢复特殊端点手柄。
 - `projects/proc-cube` 用户现场仍保留旧版动作端点无 motion 键的数据兼容行为（`moveFrame` 不主动合成 motion 键）。
@@ -531,8 +531,8 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 
 - `contract/schema/clip-frame-lock.ts` + `contract/schema/clip-core.ts`：`ClipInstance.frameLocks?: { a, b }[]`，校验 `a < b`、两端都是 `coreKeyTimes(instance)` 的帧、`b <= existence.dur`；不改变帧集合本身。
 - 新增 `host/app/core-frame-locks.ts`：`isFramePairLocked / frameLockCluster / toggleFrameLock / shiftFrameLocks / removeFrameLocksAt / movedFrameSelection`（不修改入参）。同一帧可属于多条锁对，连通簇拖动时整簇按同一 `delta` 平移、簇内间隔固定。
-- `host/app/frame-move.ts`：从 `core-frames.ts` 迁出 `moveFrame / removeFrame`；`moveFrame` 改为按 `frameLockCluster` 簇移动，簇成员一起按同一 `delta` 平移，逐个校验目标在 `[0, dur]` 且不越过簇外相邻帧；动作块 `newAt/newDur` 按簇内移动的起止帧算，`lockDur` 仅在时长改变时拒绝（两端同移保持时长允许）；属性键按动作区间比例映射、区间外键跟随簇移动，并检测撞键；`frameLocks` 同步平移。`removeFrame` 删除后通过 `removeFrameLocksAt` 移除涉及该时刻的锁，另一端保留为普通帧。
-- `host/app/core-prop-edit.ts::bakeCoreAction`：先算 `available = round4(existence.dur - start)`；溢出时若 `action.lockDur || existing?.lockDur || isFramePairLocked(instance, existing.at, existing.at+existing.dur)` 抛 `动作「…」从 Xs 播 Ys 会超出实例存在区间 Zs（起止帧已锁定，不能自动缩帧）`；未锁则 `blockDur = available` 自动缩帧（`available < MIN_DUR` 抛最短时长错误），采样与起止全状态帧均使用缩短后时长。
+- `host/app/frame-move.ts`：从 `core-frames.ts` 迁出 `moveFrame / removeFrame`；`moveFrame` 按 `frameLockCluster` 簇移动，簇成员一起按同一 `delta` 平移，只校验目标在 `[0, dur]` 且不叠在已有帧同一时刻（允许跨过其他帧）；动作块 `newAt/newDur` 按簇内移动的起止帧算；属性键中全局帧键跟着 move / 留在原地，只有动作内部采样键按区间比例映射；`frameLocks` 同步平移。`removeFrame` 删除后通过 `removeFrameLocksAt` 移除涉及该时刻的锁，另一端保留为普通帧。
+- `host/app/core-prop-edit.ts::bakeCoreAction`：先算 `available = round4(existence.dur - start)`；溢出时若 `action.lockDur || isFramePairLocked(instance, existing.at, existing.at+existing.dur)` 抛 `动作「…」从 Xs 播 Ys 会超出实例存在区间 Zs（起止帧已锁定，不能自动缩帧）`；未锁则 `blockDur = available` 自动缩帧（`available < MIN_DUR` 抛最短时长错误），采样与起止全状态帧均使用缩短后时长；动作定义 `lockDur: true` 落帧后调用 `addFrameLock` 写 `frameLocks` 起止锁，不写块级 `lockDur`。
 - 测试：新增 `tests/host/frame-locks.test.ts`（锁帧 schema/toggle、连通簇与多选、锁帧整组平移、越邻帧/越界拒绝、`lockDur` 锁住可整体平移、删锁帧一帧解除、已锁起止帧重加动作溢出拒绝）；`tests/unit/core-prop-edit.test.ts` 将溢出用例改为断言自动缩帧与 `lockDur` 拒绝。全量 `npm run check`：170 files / 1351 tests（EXIT=0）。
 
 **UI**
@@ -540,5 +540,30 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 - 新增 `host/clip/useClipFrameSelection.ts`：`selectedKey`（主选中 = 最后选中的帧）、`selectedKeys`（最多两帧），删除 / 切换实例后自动过滤已不存在的帧。
 - 新增 `host/clip/ClipToast.tsx`：`useClipToast` + `ClipToast`，右下角 `position: fixed`，3.6s 自动消失，`info / warn`，`data-testid="clip-toast"`。`ClipShell` 持有 toast，经 `ClipTimeline.onNotify` / `ClipInspector.onNotify -> ProcSection.onNotify` 把拖帧、动作溢出等错误改为 toast（无 `onNotify` 时保留原内联提示兜底）。
 - 新增 `host/clip/ClipFrameLockButton.tsx`：时间轴工具栏 `clip-lock-frames`，恰好选中两帧才可用，点击 `toggleFrameLock` 并提交 `锁帧 a–b s（间隔固定）` / `解锁帧` + info toast。`ClipTimeline` 支持 Ctrl/Meta 点菱形切换多选（不启动拖动）、拖动时同步锁帧组多选。
-- `ClipKeyMarks.tsx` / `clip.css`：锁帧画金色虚线与「锁」标签，菱形加 `.locked` 金环；`ProcSection.tsx` 动作区标题改「动作 · 从播放头加动作」、按钮改「加动作 · <label>」，未锁溢出显示「自动缩到 X.XXs」并允许点击自动缩帧，已锁显示「超出（已锁）」且点击走 toast 报错；动作行 meta 换到第二行右对齐，避免按钮文案被挤成省略号。
-- 浏览器验收（临时 `_lock-check` 副本 + 5175 writer，Playwright）：Ctrl 选 0.4/0.632 两帧 → 锁帧按钮 `data-locked=1`、虚线/锁标出现、toast「已锁帧」；拖 0.4 帧右移，两帧一起 `+0.12s`（0.52/0.752）间隔不变、多选跟随；解锁清空 `frameLocks`。锁动作起止帧 0.976/1.714 后拖起点，动作整段 `+0.169s` 且 `dur=0.738` 不变、yaw 块内键同步平移；已锁起止帧加 1.2s 动作报错 toast（右下 `warn`，`inline=null`）且不新增块；动作结束后 1.89s 未锁加动作自动缩到 `0.11s`；拖帧越邻帧 toast「关键帧不能越过下一个关键帧…」。0 pageerror / console error，落盘一致。
+- `ClipKeyMarks.tsx` / `clip.css`：锁帧画金色虚线与「锁」标签，菱形加 `.locked` 金环；`ProcSection.tsx` 动作区标题改「动作 · 从播放头加动作」、按钮改「加动作 · <label>」，未锁溢出显示「自动缩到 X.XXs」并允许点击自动缩帧，已锁统一显示「锁帧」、溢出显示「超出（已锁帧）」且点击走 toast 报错；动作行 meta 换到第二行右对齐，避免按钮文案被挤成省略号。
+- 浏览器验收（临时 `_lock-check` 副本 + 5175 writer，Playwright）：Ctrl 选 0.4/0.632 两帧 → 锁帧按钮 `data-locked=1`、虚线/锁标出现、toast「已锁帧」；拖 0.4 帧右移，两帧一起 `+0.12s`（0.52/0.752）间隔不变、多选跟随；解锁清空 `frameLocks`。锁动作起止帧 0.976/1.714 后拖起点，动作整段 `+0.169s` 且 `dur=0.738` 不变、yaw 块内键同步平移；已锁起止帧加 1.2s 动作报错 toast（右下 `warn`，`inline=null`）且不新增块；动作结束后 1.89s 未锁加动作自动缩到 `0.11s`；旧版拖帧越邻帧 toast「关键帧不能越过下一个关键帧…」已由 K13.2 允许跨帧取代。0 pageerror / console error，落盘一致。
+
+---
+
+## K13.2 · 允许跨帧 + 动作默认锁帧统一走 `frameLocks`（2026-12-23）
+
+用户纠正两点：「我觉得可以跨帧，理论上我觉得就是把那一帧的状态向后移动而已，感觉没必要那么死板」；「关于添加的这个默认锁帧的，我说的不是先添加，判断时长，然后再用我们这个锁帧功能吗，为啥没有看到锁标志，又额外写了一套实现？」
+
+**跨帧拖动**
+
+- `host/app/frame-move.ts::moveFrame` 移除「不能越过前一帧 / 后一帧」限制：普通帧、动作起止帧、锁帧簇都可跨过其他帧，只把这一帧（或锁帧簇）完整状态搬到目标时刻，其他帧留在原地按时间重排。
+- 仍拒绝：目标越出 `[0, existence.dur]`；目标与已有帧（簇外）同一时刻 `关键帧不能叠在已有帧上：Xs 已经有一帧（往旁边挪一点）`；同一动作起止帧互跨（时长 ≤ 0）；同属性动作块重叠。
+- `mapActionProps` 区分全局帧键与动作内部采样键：被拖动 / 锁帧簇里的帧键随 move 走；其他全局帧（动作区间里的手动帧）留在原地；只有非全局帧的动作内部采样键按动作新旧区间比例映射，映射后与全局帧同刻时帧键优先去重。
+- `moveFrame / removeFrame` 先执行 `migrateActionLocks`，旧数据块级 `lockDur` 不再有分支。
+
+**动作定义 `lockDur` → 默认锁帧 = `frameLocks`**
+
+- `host/app/core-frame-locks.ts` 新增并导出 `addFrameLock(instance, a, b)`（幂等加锁对）与 `migrateActionLocks(instance)`（旧块 `lockDur:true` → 折成对应 `frameLocks` 对并删除块字段）；`normalizeLocks` 去重。导出数仍满足 ≤8 门禁。
+- `host/app/core-prop-edit.ts::bakeCoreAction`：`locked = action.lockDur || existingLocked`（`existingLocked = isFramePairLocked(instance, existing.at, existing.at + existing.dur)`）；溢出且 `locked` 抛 `动作「…」从 Xs 播 Ys 会超出实例存在区间 Zs（起止帧已锁定，不能自动缩帧）`；未锁溢出自动缩到 `available`；非溢出但已锁且最终时长变化也抛 `动作「…」起止帧已锁帧：不能改时长（先解锁帧）`。新动作块不再写 `lockDur`。落帧后 `if (action.lockDur || existingLocked) next = addFrameLock(next, start, end)`，时间轴直接显示已有锁帧虚线 / 锁标签 / 金环。
+- `host/clip/clip-doc.ts::parseClip` 读入时执行 `migrateClipLocks`（对含旧 `actionBlocks[].lockDur` 的实例调用 `migrateActionLocks`），用户现有 `projects/proc-cube` 的「111」动作刷新后即迁移为 `frameLocks:[{a:1.712,b:2.712}]`、块上无 `lockDur`。
+- `host/clip/ProcSection.tsx`：`locked = action.lockDur || existingLocked`，meta 文案 `· 锁帧` / `· 超出（已锁帧）`，时长输入在默认锁或已有锁时禁用。`host/clip/ClipBlock.tsx` 动作带 `data-lock-dur` 只按 `frameLocks` 是否覆盖起止对计算，不再读块级 `lockDur`。
+
+**测试与验收**
+
+- 6 个目标测试文件 85 tests 通过：`tests/host/core-frames.test.ts`（跨帧、动作起点跨区间手动帧、默认 `lockDur` 折成 `frameLocks`）、`tests/host/frame-locks.test.ts`（锁帧组跨帧、撞已有帧 / 越界拒绝、旧 `lockDur` 迁移）、`tests/unit/core-prop-edit.test.ts`（溢出自动缩帧、`lockDur` 溢出拒绝、正常时生成 `frameLocks`）、`tests/host/core-edit.test.ts`、`tests/host/clip-drag.test.ts`、`tests/host/clip-beat.test.ts`；`npm run check:types` 与 `node tools/check-size.mjs` 通过。
+- 浏览器实测（临时 `_frame2-check` 副本 + 5175 writer，Playwright）：旧 `proc-cube` 读入后 `frameLocks:[{a:1.712,b:2.712}]`、块无 `lockDur`，时间轴立即出现 `[data-testid="clip-frame-lock"]` 金色虚线 +「锁」标签 + 两端金环菱形，右栏动作行显示「31 帧 · 锁帧」且时长输入禁用；拖默认锁帧起点整段 `+0.2s`（`at 1.712→1.912`、`dur` 保持 1）、yaw 键同步平移、锁标仍在；把 0.447s 普通帧拖过 0.645/0.838/1.011 到 1.1s，旧帧消失、新帧保留原 x=618.73 状态、其余帧留在原地、键列表保持升序，动作块与 `frameLocks` 不受影响；落盘一致、0 pageerror / console error。验收后已清理临时副本与 5175 writer，`projects/proc-cube` 未写盘。

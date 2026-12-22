@@ -92,14 +92,14 @@ describe('clip-beat · 选中事件一键对齐最近拍点', () => {
     expect(coreKeyTimes(result.clip.instances[0]!)).toEqual([0, 1.02]);
   });
 
-  it('姿态关键帧：已对齐时原样返回；实例区间内无拍点 / 越过相邻帧时拒绝', () => {
+  it('姿态关键帧：已对齐时原样返回；实例区间内无拍点 / 吸到已有帧上时拒绝', () => {
     const clip = cardClip();
     const already = alignPoseKeyToBeat(clip, 'card', 1, [1.25, 2]);
     expect(already.clip).toBe(clip);
     expect(already.deltaBefore).toBe(0);
     expect(() => alignPoseKeyToBeat(clip, 'card', 1, [4.5])).toThrow(CoreEditError);
-    // 有局部 t=0 的关键帧，把 t=1 吸到绝对 1.0（局部 0）会撞前帧
-    expect(() => alignPoseKeyToBeat(clip, 'card', 1, [1.0])).toThrow(/越过前一个/);
+    // 有局部 t=0 的关键帧，把 t=1 吸到绝对 1.0（局部 0）会叠到前帧上
+    expect(() => alignPoseKeyToBeat(clip, 'card', 1, [1.0])).toThrow(/已有帧/);
   });
 
   it('镜头帧：对齐到最近拍点；已对齐原样返回；片段内无拍点拒绝', () => {

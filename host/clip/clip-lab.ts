@@ -292,7 +292,7 @@ export interface ClipLab {
   keyPose(id: string, at: number, pose: ClipLabPoseInput, opts?: { readonly ease?: CoreEase }): Promise<ClipLabMutation>;
   /** 把 at 这一刻的当前有效姿态整体记成关键帧（与 UI「打关键帧」同一条 pinPoseKey）。 */
   pinPose(id: string, at?: number): Promise<ClipLabMutation>;
-  /** 把关键帧从 clip 绝对时刻 from 挪到 to（不能越过相邻帧）。 */
+  /** 把关键帧从 clip 绝对时刻 from 挪到 to（可跨过其他帧；落到已有帧同一时刻被拒）。 */
   moveKey(id: string, from: number, to: number): Promise<ClipLabMutation>;
   /** 删掉 clip 绝对时刻 at 上的整体关键帧（所有通道在该时刻的帧一起删）。 */
   removeKey(id: string, at: number): Promise<ClipLabMutation>;

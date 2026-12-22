@@ -6,7 +6,7 @@
 //   - 鼠标离开原轨道行（26px 带）：块**脱轨**，纵向 1:1 吸附在鼠标上；松手**吸回最近的行**，
 //     上下行序 = 图层层级 z（第一行最前），回吸用 130ms 过渡，落盘后不闪回；
 //   - 拖左缘：改出生时刻，右端不动；拖右缘：改存在时长（过片尾同样自动延长）；两端不脱轨；
-//   - 拖 ♦：挪关键帧（吸附块两端与标尺刻度；撞邻帧被拒时在栏内说明原因）；点 ♦ 选中并把播放头放到那一刻；
+//   - 拖 ♦：挪关键帧（可跨帧，吸附块两端与标尺刻度；叠到已有帧上时右下角 toast 说明原因）；点 ♦ 选中并把播放头放到那一刻；
 //   - Esc 取消当前拖拽并回到起拖前；拖拽过程只 `preview()`（不写盘），松手才 `commit()`。
 // 缩放：打开/切片段默认 fit 到坞宽；Ctrl+滚轮锚指针缩放；按钮缩放锚播放头。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -375,7 +375,7 @@ export function ClipTimeline({
       setDragHint(null);
       onPreview(next);
     } catch (error) {
-      // 撞到邻帧 / 越界（存在区间被收紧到关键帧里面）：保住上一个合法状态，栏内说明原因。
+      // 落到已有帧同一时刻 / 越界 / 动作起止互跨：保住上一个合法状态，右下角 toast 说明原因。
       if (!(error instanceof CoreEditError)) throw error;
       showError(error.message);
     }

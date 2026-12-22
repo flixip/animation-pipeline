@@ -7,6 +7,7 @@ import type { ClipCore } from '../../contract/schema/clip-core.ts';
 import { getJson, postDoc, postJson, SceneError } from '../store/dispatch.ts';
 import type { WriterTarget } from '../store/dispatch.ts';
 import { markWritten } from '../app/last-write.ts';
+import { migrateActionLocks } from '../app/core-frame-locks.ts';
 
 export interface LoadedClip {
   readonly clip: ClipCore;
@@ -14,9 +15,16 @@ export interface LoadedClip {
   readonly hash: string;
 }
 
+/** 旧 `actionBlocks[].lockDur` 读入时就折成 frameLocks，界面与拖动统一只认锁帧。 */
+const migrateClipLocks = (clip: ClipCore): ClipCore => {
+  const legacy = clip.instances.some((item) => item.actionBlocks?.some((block) => block.lockDur === true) === true);
+  if (!legacy) return clip;
+  return { ...clip, instances: clip.instances.map(migrateActionLocks) };
+};
+
 const parseClip = (raw: unknown, file: string): ClipCore => {
   const parsed = ClipCoreSchema.safeParse(raw);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) return migrateClipLocks(parsed.data);
   throw new SceneError(
     `${file} 不是合法的剪辑文档`,
     parsed.error.issues.map((issue) => ({

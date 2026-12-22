@@ -160,16 +160,21 @@ function PropKeyMarks({ segments, dots, pps }: {
     </svg>
   );
 }
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6;
+
 function PropActionGroup({
-  block, laneIndex, pps,
+  block, laneIndex, pps, locks,
 }: {
   readonly block: CoreActionBlock;
   readonly laneIndex: number;
   readonly pps: number;
+  readonly locks: NonNullable<ClipInstance['frameLocks']>;
 }) {
   const w = Math.max(1, block.dur * pps);
   const end = block.at + block.dur;
-  const locked = block.lockDur === true;
+  const locked = locks.some(
+    (lock) => (near(lock.a, block.at) && near(lock.b, end)) || (near(lock.a, end) && near(lock.b, block.at)),
+  );
   return (
     <div
       className="clip-tl-prop-action"
@@ -193,12 +198,13 @@ function PropActionGroup({
 }
 
 function PropActionLane({
-  lane, laneIndex, pps, top,
+  lane, laneIndex, pps, top, locks,
 }: {
   readonly lane: PropLaneData;
   readonly laneIndex: number;
   readonly pps: number;
   readonly top: number;
+  readonly locks: NonNullable<ClipInstance['frameLocks']>;
 }) {
   const { blocks, segments } = lane;
   // 菱形统一在全局帧行（每个时刻只有一颗）；属性金线只在小圆点标出自己活动段的端点。
@@ -208,7 +214,7 @@ function PropActionLane({
     <div className="clip-tl-prop-lane" data-kind="props" data-action-lane={laneIndex} style={{ top, height: ACTION_H }}>
       <PropKeyMarks segments={segments} dots={dotTimes} pps={pps} />
       {blocks.map((block) => (
-        <PropActionGroup key={block.id} block={block} laneIndex={laneIndex} pps={pps} />
+        <PropActionGroup key={block.id} block={block} laneIndex={laneIndex} pps={pps} locks={locks} />
       ))}
     </div>
   );
@@ -229,8 +235,6 @@ export interface ClipBlockProps {
   readonly fillHeight: number;
   readonly onDown: (event: ReactPointerEvent<HTMLDivElement>, instance: ClipInstance) => void;
 }
-
-const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6;
 
 export function ClipBlock({
   instance, pps, selected, selectedKey, selectedKeys = [], dragging, offsetY, detached, dropping, fillHeight, onDown,
@@ -302,6 +306,7 @@ export function ClipBlock({
               laneIndex={index}
               pps={pps}
               top={top}
+              locks={instance.frameLocks ?? []}
             />
           );
         }

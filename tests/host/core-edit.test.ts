@@ -229,10 +229,14 @@ describe('moveCorePoseKey · 拖关键帧', () => {
     expect(coreKeyTimes(cardOf(clipOf()))).toEqual([0, 2]);
   });
 
-  it('不能越过相邻关键帧，也不能越出存在区间', () => {
+  it('可以跨过相邻关键帧；落在已有帧同一时刻或越出存在区间仍拒绝', () => {
     const clip = writeCorePoseKey(clipOf(), 'card', 1, { base: { x: 150 } });
-    expect(() => moveCorePoseKey(clip, 'card', 1, 2)).toThrow(/越过下一个/);
-    expect(() => moveCorePoseKey(clip, 'card', 1, 0)).toThrow(/越过前一个/);
+    const crossed = moveCorePoseKey(clip, 'card', 1, 1.5);
+    expect(coreKeyTimes(cardOf(crossed))).toEqual([0, 1.5, 2]);
+    expect(cardOf(crossed).motion?.base?.x?.find((key) => key.t === 1.5)?.v).toBe(150);
+    expect(cardOf(crossed).motion?.base?.x?.find((key) => key.t === 2)?.v).toBe(300);
+    expect(() => moveCorePoseKey(clip, 'card', 1, 2)).toThrow(/已有帧/);
+    expect(() => moveCorePoseKey(clip, 'card', 1, 0)).toThrow(/已有帧/);
     expect(() => moveCorePoseKey(clip, 'card', 1, 4.5)).toThrow(CoreEditError);
     expect(() => moveCorePoseKey(clip, 'card', 0.5, 0.8)).toThrow(/没有关键帧/);
   });

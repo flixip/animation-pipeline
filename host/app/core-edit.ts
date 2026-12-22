@@ -244,7 +244,7 @@ export function patchCoreCard(input: ClipCore, instanceId: string, patch: Partia
 
 /**
  * 把局部时刻 fromT 这一整帧拖到 toT：基础 / 骨姿态 / 属性状态一起搬，动作起止帧顺带伸缩动作区间。
- * 只改时间不改值；不能越过相邻帧（相邻帧是全局帧集合里的上一帧/下一帧）。
+ * 只改时间不改值；可以跨过其他帧（顺序重排），只有落在已有帧同一时刻才会被拒绝。
  */
 export function moveCorePoseKey(input: ClipCore, instanceId: string, fromT: number, toT: number): ClipCore {
   const instance = findInstance(input, instanceId);

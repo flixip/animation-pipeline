@@ -107,7 +107,7 @@ function ActionRow({ clip, instance, action, localT, inside, fps, propDefaults, 
     (block) => block.actionId === action.id && Math.abs(block.at - localT) <= 1e-6,
   );
   const existingLocked = existing !== undefined && isFramePairLocked(instance, existing.at, existing.at + existing.dur);
-  const locked = action.lockDur || existing?.lockDur === true || existingLocked;
+  const locked = action.lockDur || existingLocked;
   const remaining = round4(Math.max(0, instance.existence.dur - localT));
   const over = round4(localT + dur) > round4(instance.existence.dur) + 1e-6;
   const shrunkDur = over && !locked ? Math.min(dur, remaining) : dur;
@@ -125,8 +125,8 @@ function ActionRow({ clip, instance, action, localT, inside, fps, propDefaults, 
       onFail(error.message);
     }
   };
-  const lockNote = action.lockDur || existing?.lockDur === true ? ' · 锁定' : existingLocked ? ' · 锁帧' : '';
-  const overNote = over ? (locked ? ' · 超出（已锁）' : ` · 自动缩到 ${shrunkDur.toFixed(2)}s`) : '';
+  const lockNote = locked ? ' · 锁帧' : '';
+  const overNote = over ? (locked ? ' · 超出（已锁帧）' : ` · 自动缩到 ${shrunkDur.toFixed(2)}s`) : '';
   return (
     <div className="ci-proc-control ci-proc-action" data-testid={`ci-action-row-${action.id}`}>
       <button
@@ -137,7 +137,7 @@ function ActionRow({ clip, instance, action, localT, inside, fps, propDefaults, 
         title={
           over
             ? locked
-              ? '动作超出剩余存在区间且已锁定：点击查看原因'
+              ? '动作超出剩余存在区间且起止帧已锁：点击查看原因'
               : `超出剩余 ${remaining}s：点击加动作会自动缩到 ${shrunkDur}s`
             : '从当前播放头加动作（记录起止帧与动作内属性关键帧）'
         }
@@ -150,7 +150,7 @@ function ActionRow({ clip, instance, action, localT, inside, fps, propDefaults, 
         value={dur}
         step={0.1}
         min={0.1}
-        disabled={action.lockDur}
+        disabled={action.lockDur || existingLocked}
         onCommit={(next) => {
           setDur(Number.isFinite(next) && next > 0 ? Math.round(next * 1000) / 1000 : action.dur);
           return true;

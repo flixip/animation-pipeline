@@ -1,6 +1,6 @@
 // 时间轴拖拽的纯运算（不碰 DOM）：把「拖了多远（秒）」换成一次编辑结果。
 //
-// 抽出来的目的：拖左缘时"哪头钉住"、夹取边界、拖 ♦ 的吸附与撞邻帧，全部能被单测直接钉住；
+// 抽出来的目的：拖左缘时"哪头钉住"、夹取边界、拖 ♦ 的吸附与撞已有帧，全部能被单测直接钉住；
 // ClipTimeline 只负责把指针位移换成 deltaSec，再调这里、把结果交给 onPreview / onCommit。
 //
 // 节拍吸附（可选）：传入 clip 内拍点列表与当前 pps，关键帧 / 存在块左右缘在 6px 内吸到最近拍点；
@@ -114,8 +114,8 @@ export const KEY_SNAP_PX = 6;
 /**
  * 拖关键帧时能吸上去的候选时刻（存在块的局部秒）：块两端 0 / dur、以及标尺刻度落进块内的时刻。
  *
- * 不把"别的关键帧"当吸附目标：同一时刻只能有一个聚合关键帧，吸到邻帧上必然撞帧被拒；
- * 那个拒绝交给 moveCorePoseKey 抛出来当提示，而不是把两帧悄悄叠成一个。
+ * 不把"别的关键帧"当吸附目标：关键帧可以跨过别的帧，但落在别的帧同一时刻会叠帧被拒；
+ * 拒绝交给 moveCorePoseKey / moveFrame 抛出来当提示，而不是把两帧悄悄叠成一个。
  */
 export function keySnapTargets(at: number, dur: number, duration: number, tickStep: number): number[] {
   const out: number[] = [0, dur];
@@ -166,7 +166,7 @@ export function dragKeyTarget(
  * 把局部时刻 from 的关键帧挪到 to（timeline 拖 ♦ 的落盘步骤）。
  *
  * `clip` 传当前（可能是上一帧预览过的）clip，`keyNow` 是这帧预览里关键帧当前所在的位置；
- * 撞到邻帧 / 越界时 moveCorePoseKey 抛 CoreEditError，由调用方接住当提示，不写半截状态。
+ * 可以跨过其他帧；落到已有帧同一时刻 / 越界 / 动作起止互跨时 moveFrame 抛 CoreEditError，由调用方接住当提示，不写半截状态。
  */
 export function dragKeyTo(clip: ClipCore, instanceId: string, keyNow: number, to: number): ClipCore {
   return moveCorePoseKey(clip, instanceId, keyNow, to);
