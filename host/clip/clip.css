@@ -2725,10 +2725,6 @@ details.ci-sec .ci-sec-title {
 .ci-key-del:hover {
   color: #ffb3a3;
 }
-.ci-foot {
-  margin-top: auto;
-  padding-top: 4px;
-}
 
 /* 片段属性（没选中实例时的右侧面板）：一行 标签 + 输入 + 单位 ------------------ */
 .ci-line {

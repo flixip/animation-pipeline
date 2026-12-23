@@ -499,6 +499,16 @@ export function ClipInspector({
           <span className="ci-unit">s</span>
         </div>
         {noticeAt('existence')}
+        <div className="ci-actions">
+          <button
+            type="button"
+            className="ci-btn ci-danger"
+            title="删掉这个实例（Delete / Backspace）"
+            onClick={() => onCommit(removeInstance(clip, instance.id), `删实例 ${instance.id}`)}
+          >
+            删掉这个实例
+          </button>
+        </div>
       </section>
 
       {text === undefined ? null : (
@@ -981,17 +991,6 @@ export function ClipInspector({
       ) : null}
       </>
       )}
-
-      <div className="ci-foot">
-        <button
-          type="button"
-          className="ci-btn ci-danger"
-          title="删掉这个实例（Delete / Backspace）"
-          onClick={() => onCommit(removeInstance(clip, instance.id), `删实例 ${instance.id}`)}
-        >
-          删掉这个实例
-        </button>
-      </div>
     </aside>
   );
 }
