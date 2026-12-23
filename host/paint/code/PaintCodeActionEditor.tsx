@@ -1,11 +1,11 @@
-// 绘画区自定义动作包装编辑器：包装 = 关键帧，内嵌单段 block 时间轴真打关键帧。
+// 绘画区自定义动作包装编辑器：包装 = 一组全局关键帧（记录全部连续属性），内嵌单段 block 时间轴真打关键帧。
 // 表单草稿与 reducer 在 paint-code-action-model.ts；这里只接 reducer、预览、试播与保存。
 import { useEffect, useReducer, useRef } from 'react';
 import type { CustomActionDef } from '../../../contract/schema/custom-actions.ts';
 import type { Material } from '../../../contract/types.ts';
 import { PaintCodeMiniTimeline } from './PaintCodeMiniTimeline.tsx';
 import { ActionFramePanel, ActionMetaFields, useActionPreview } from './PaintCodeActionEditorParts.tsx';
-import { buildDef, editablePropsOf, initActionEditor, reduceActionEditor, shortLabelOf } from './paint-code-action-model.ts';
+import { buildDef, editablePropsOf, initActionEditor, reduceActionEditor } from './paint-code-action-model.ts';
 import { useDraftPreview } from './useDraftPreview.ts';
 import type { PaintCodeState } from './usePaintCode.ts';
 
@@ -36,12 +36,6 @@ export function PaintCodeActionEditor({ id, initial, material, code, onDone }: P
     dispatch({ type: 'error', message: null });
     if (await code.saveCustomAction(built.def)) onDone();
   };
-  const miniTracks = props.map(([prop, spec]) => ({
-    prop,
-    label: shortLabelOf(spec),
-    tip: spec.unit === undefined ? spec.label : `${spec.label}（${spec.unit}）`,
-    draft: state.drafts[prop] ?? { on: false, keys: [] },
-  }));
 
   return (
     <div ref={rootRef} className="code-editor" data-testid="code-action-editor">
@@ -51,22 +45,24 @@ export function PaintCodeActionEditor({ id, initial, material, code, onDone }: P
       </div>
       <ActionMetaFields state={state} dispatch={dispatch} />
       <PaintCodeMiniTimeline
+        name={state.label.trim()}
         dur={state.dur}
+        fps={code.fps}
         playhead={state.playhead}
-        selectedProp={state.selectedProp}
-        selectedKeyId={state.selectedKeyId}
-        tracks={miniTracks}
-        onSelectProp={(prop) => { preview.stop(); dispatch({ type: 'selectProp', prop }); }}
-        onToggle={(prop, on) => {
-          preview.stop();
-          const spec = material.properties[prop];
-          if (spec !== undefined) dispatch({ type: 'toggle', prop, on, spec, current: code.props[prop] ?? Number.NaN });
-        }}
-        onSelectKey={(prop, keyId) => { preview.stop(); dispatch({ type: 'selectKey', prop, keyId }); }}
+        selectedFrameId={state.selectedFrameId}
+        frames={state.frames}
+        props={props}
         onSeek={(t) => { preview.stop(); dispatch({ type: 'seek', t }); }}
-        onMoveKey={(prop, keyId, t) => { preview.stop(); dispatch({ type: 'moveKey', prop, keyId, t }); }}
+        onSelectFrame={(frameId) => { preview.stop(); dispatch({ type: 'selectFrame', frameId }); }}
+        onMoveFrame={(frameId, t) => { preview.stop(); dispatch({ type: 'moveFrame', frameId, t }); }}
       />
-      <ActionFramePanel state={state} dispatch={dispatch} material={material} liveProps={code.props} saving={code.saving} />
+      <ActionFramePanel
+        state={state}
+        dispatch={dispatch}
+        props={props}
+        liveProps={code.props}
+        saving={code.saving}
+      />
       {state.error === null ? null : <p className="note bad" data-testid="code-editor-error">{state.error}</p>}
       <div className="btns">
         <button

@@ -28,11 +28,11 @@ export function useDraftPreview(
   };
   const toggle = (): void => {
     if (previewing) { stop(); return; }
-    const active = Object.entries(state.drafts).some(
-      ([prop, draft]) => draft.on && material.properties[prop]?.writable === true,
+    const active = state.frames.length > 0 && Object.keys(state.frames[0]?.values ?? {}).some(
+      (prop) => material.properties[prop]?.writable === true,
     );
     if (!active) {
-      dispatch({ type: 'error', message: '先勾选一个参与变化的属性轨道' });
+      dispatch({ type: 'error', message: '没有可写连续属性，先给素材声明显式属性' });
       return;
     }
     dispatch({ type: 'error', message: null });

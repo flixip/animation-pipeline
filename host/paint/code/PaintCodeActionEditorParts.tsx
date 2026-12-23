@@ -1,15 +1,15 @@
-// 动作包装编辑器的两块表单：顶部元信息（名称 / 时长 / 曲线）与底部选中帧（时间 / 值 / 删帧 / 打帧）。
+// 动作包装编辑器的两块表单：顶部元信息（名称 / 时长 / 曲线）与底部选中帧（时间 / 全部属性值 / 删帧 / 打帧）。
 import { useEffect, useRef } from 'react';
 import type { Dispatch } from 'react';
 import type { CustomActionEasing } from '../../../contract/schema/custom-actions.ts';
 import type { Material } from '../../../contract/types.ts';
 import { Field } from '../../components/ui/Field.tsx';
-import { formatNum, sampleDraft, shortLabelOf } from './paint-code-action-model.ts';
-import type { ActionEditorAction, ActionEditorState } from './paint-code-action-model.ts';
+import { formatNum, sampleFrames, shortLabelOf } from './paint-code-action-model.ts';
+import type { ActionEditorAction, ActionEditorState, FrameDraft, PropEntry } from './paint-code-action-model.ts';
 
 const parseNum = (text: string): number => (text.trim() === '' ? Number.NaN : Number(text));
 
-/** 草稿变化（定位 / 拖帧 / 改值 / 改时长）时把各开启轨道的插值写回预览属性。 */
+/** 草稿变化（定位 / 拖帧 / 改值 / 改时长）时把全部属性的帧快照插值写回预览属性。 */
 export function useActionPreview(
   state: ActionEditorState,
   material: Material,
@@ -19,9 +19,10 @@ export function useActionPreview(
   useEffect(() => {
     if (state.previewTick === 0 || state.previewTick === tickRef.current) return;
     tickRef.current = state.previewTick;
-    for (const [prop, draft] of Object.entries(state.drafts)) {
-      if (!draft.on || material.properties[prop]?.writable !== true) continue;
-      const value = sampleDraft(draft.keys, state.playhead, state.easing);
+    const propIds = Object.keys(state.frames[0]?.values ?? {});
+    for (const prop of propIds) {
+      if (material.properties[prop]?.writable !== true) continue;
+      const value = sampleFrames(state.frames, prop, state.playhead, state.easing);
       if (Number.isFinite(value)) setProp(prop, value);
     }
   }, [state, material, setProp]);
@@ -73,81 +74,106 @@ export function ActionMetaFields({
   );
 }
 
-export interface ActionFramePanelProps {
+interface FrameRowProps {
   readonly state: ActionEditorState;
+  readonly frame: FrameDraft;
   readonly dispatch: Dispatch<ActionEditorAction>;
-  readonly material: Material;
-  readonly liveProps: Readonly<Record<string, number>>;
   readonly saving: boolean;
 }
 
-export function ActionFramePanel({ state, dispatch, material, liveProps, saving }: ActionFramePanelProps) {
-  const prop = state.selectedProp;
-  const draft = prop === null ? undefined : state.drafts[prop];
-  const selectedKey = draft?.keys.find((key) => key.id === state.selectedKeyId);
-  const spec = prop === null ? undefined : material.properties[prop];
-  const addKey = (): void => {
-    const target = prop !== null && draft?.on === true
-      ? prop
-      : Object.entries(state.drafts).find(([, item]) => item.on)?.[0] ?? null;
-    const targetSpec = target === null ? undefined : material.properties[target];
-    if (target === null || targetSpec === undefined) {
-      dispatch({ type: 'error', message: '先勾选一个参与变化的属性轨道' });
-      return;
-    }
-    dispatch({ type: 'addKey', prop: target, t: state.playhead, spec: targetSpec, live: liveProps[target] ?? Number.NaN });
-  };
+function FrameTimeRow({ state, frame, dispatch, saving }: FrameRowProps) {
   return (
-    <div className="code-mt-frame" data-testid="code-mt-frame">
-      <div className="code-mt-frame-head">
-        <span>{selectedKey === undefined || spec === undefined ? '未选中关键帧' : `选中帧 · ${shortLabelOf(spec)}`}</span>
-        <button type="button" className="code-mt-add" data-testid="code-mt-add" disabled={saving} onClick={addKey}>
-          ＋ 在 {formatNum(state.playhead)}s 打关键帧
-        </button>
-      </div>
-      {selectedKey === undefined || prop === null || spec === undefined || draft?.on !== true ? null : (
-        <div className="code-mt-frame-fields">
-          <label className="code-mt-field">
-            <span>时间</span>
-            <input
-              type="number"
-              data-testid="code-key-t"
-              min={0}
-              max={state.dur}
-              step={0.05}
-              value={formatNum(selectedKey.t)}
-              onChange={(event) => {
-                const t = parseNum(event.target.value);
-                if (Number.isFinite(t)) dispatch({ type: 'moveKey', prop, keyId: selectedKey.id, t });
-              }}
-            />
-            <em>s</em>
-          </label>
-          <label className="code-mt-field">
-            <span>值</span>
-            <input
-              type="number"
-              data-testid="code-key-v"
-              step={spec.step ?? 1}
-              min={spec.min}
-              max={spec.max}
-              value={selectedKey.v}
-              onChange={(event) => dispatch({ type: 'setKeyValue', prop, keyId: selectedKey.id, v: event.target.value })}
-            />
-            <em>{spec.unit ?? ''}</em>
-          </label>
-          <button
-            type="button"
-            className="code-mt-del"
-            data-testid="code-key-delete"
-            disabled={saving}
-            onClick={() => dispatch({ type: 'deleteKey' })}
-          >
-            删帧
-          </button>
-        </div>
-      )}
+    <div className="code-mt-frame-fields">
+      <label className="code-mt-field">
+        <span>时间</span>
+        <input
+          type="number"
+          data-testid="code-key-t"
+          min={0}
+          max={state.dur}
+          step={0.05}
+          value={formatNum(frame.t)}
+          onChange={(event) => {
+            const t = parseNum(event.target.value);
+            if (Number.isFinite(t)) dispatch({ type: 'moveFrame', frameId: frame.id, t });
+          }}
+        />
+        <em>s</em>
+      </label>
+      <button
+        type="button"
+        className="code-mt-del"
+        data-testid="code-key-delete"
+        disabled={saving}
+        onClick={() => dispatch({ type: 'deleteFrame', frameId: frame.id })}
+      >
+        删帧
+      </button>
     </div>
   );
 }
 
+function FrameValueGrid({
+  frame, props, dispatch, saving,
+}: {
+  readonly frame: FrameDraft;
+  readonly props: readonly PropEntry[];
+  readonly dispatch: Dispatch<ActionEditorAction>;
+  readonly saving: boolean;
+}) {
+  return (
+    <div className="code-mt-fields" data-testid="code-mt-values">
+      {props.map(([prop, spec]) => (
+        <label key={prop} className="code-mt-prop" title={spec.label}>
+          <span>{shortLabelOf(spec)}</span>
+          <input
+            type="number"
+            data-testid={`code-key-v-${prop}`}
+            step={spec.step ?? 1}
+            min={spec.min}
+            max={spec.max}
+            disabled={saving}
+            value={frame.values[prop] ?? ''}
+            onChange={(event) => dispatch({ type: 'setFrameValue', frameId: frame.id, prop, v: event.target.value })}
+          />
+          <em>{spec.unit ?? ''}</em>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+export interface ActionFramePanelProps {
+  readonly state: ActionEditorState;
+  readonly dispatch: Dispatch<ActionEditorAction>;
+  readonly props: readonly PropEntry[];
+  readonly liveProps: Readonly<Record<string, number>>;
+  readonly saving: boolean;
+}
+
+export function ActionFramePanel({ state, dispatch, props, liveProps, saving }: ActionFramePanelProps) {
+  const frame = state.frames.find((item) => item.id === state.selectedFrameId);
+  const addAt = Math.round(state.playhead * 100) / 100;
+  return (
+    <div className="code-mt-frame" data-testid="code-mt-frame">
+      <div className="code-mt-frame-head">
+        <span>{frame === undefined ? '未选中关键帧' : `选中帧 · ${formatNum(frame.t)}s`}</span>
+        <button
+          type="button"
+          className="code-mt-add"
+          data-testid="code-mt-add"
+          disabled={saving}
+          onClick={() => dispatch({ type: 'addFrame', t: addAt, live: liveProps })}
+        >
+          ＋ 在 {formatNum(addAt)}s 打关键帧
+        </button>
+      </div>
+      {frame === undefined ? null : (
+        <>
+          <FrameTimeRow state={state} frame={frame} dispatch={dispatch} saving={saving} />
+          <FrameValueGrid frame={frame} props={props} dispatch={dispatch} saving={saving} />
+        </>
+      )}
+    </div>
+  );
+}

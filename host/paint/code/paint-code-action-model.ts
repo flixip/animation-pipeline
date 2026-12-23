@@ -1,19 +1,15 @@
-// 动作包装编辑器的纯数据模型：表单态（一个 block 内的关键帧草稿）+ reducer。
-// 包装即关键帧：保存成 customActions[].tracks[].keys（局部秒）；旧 from/to 读入时折成首尾两帧。
+// 动作包装编辑器的纯数据模型：一个 block 内的全局关键帧草稿 + reducer。
+// 与剪辑区统一帧模型一致：一帧 = 该时刻所有连续属性的完整状态快照，没有分属性轨道打帧；
+// 保存成 customActions[].tracks[].keys 时把同一组帧时间铺到每条属性轨道，剪辑区可直接消费。
 import type { CustomActionDef, CustomActionEasing, CustomActionKey, CustomActionTrack } from '../../../contract/schema/custom-actions.ts';
 import type { Material, PropertySpec } from '../../../contract/types.ts';
 import { clampPropertyValue } from '../../../runtime/action-wrap.ts';
 
-export interface KeyDraft {
+export interface FrameDraft {
   readonly id: string;
   readonly t: number;
-  readonly v: string;
+  readonly values: Readonly<Record<string, string>>;
 }
-export interface TrackDraft {
-  readonly on: boolean;
-  readonly keys: readonly KeyDraft[];
-}
-export type TrackDrafts = Readonly<Record<string, TrackDraft>>;
 export type PropEntry = readonly [string, PropertySpec];
 
 export interface ActionEditorState {
@@ -21,9 +17,8 @@ export interface ActionEditorState {
   readonly dur: number;
   readonly durText: string;
   readonly easing: CustomActionEasing;
-  readonly drafts: TrackDrafts;
-  readonly selectedProp: string | null;
-  readonly selectedKeyId: string | null;
+  readonly frames: readonly FrameDraft[];
+  readonly selectedFrameId: string | null;
   readonly playhead: number;
   readonly previewTick: number;
   readonly error: string | null;
@@ -33,14 +28,12 @@ export type ActionEditorAction =
   | { type: 'label'; value: string }
   | { type: 'dur'; text: string }
   | { type: 'easing'; value: CustomActionEasing }
-  | { type: 'toggle'; prop: string; on: boolean; spec: PropertySpec; current: number }
-  | { type: 'selectProp'; prop: string }
   | { type: 'seek'; t: number }
-  | { type: 'selectKey'; prop: string; keyId: string }
-  | { type: 'moveKey'; prop: string; keyId: string; t: number }
-  | { type: 'addKey'; prop: string; t: number; spec: PropertySpec; live: number }
-  | { type: 'setKeyValue'; prop: string; keyId: string; v: string }
-  | { type: 'deleteKey' }
+  | { type: 'selectFrame'; frameId: string }
+  | { type: 'moveFrame'; frameId: string; t: number }
+  | { type: 'addFrame'; t: number; live: Readonly<Record<string, number>> }
+  | { type: 'setFrameValue'; frameId: string; prop: string; v: string }
+  | { type: 'deleteFrame'; frameId: string }
   | { type: 'error'; message: string | null };
 
 const EASE: Readonly<Record<CustomActionEasing, (t: number) => number>> = {
@@ -48,8 +41,8 @@ const EASE: Readonly<Record<CustomActionEasing, (t: number) => number>> = {
   inOut: (t) => 0.5 - 0.5 * Math.cos(Math.PI * t),
 };
 
-let keySeq = 0;
-const newKeyId = (): string => { keySeq += 1; return `k${keySeq}`; };
+let frameSeq = 0;
+const newFrameId = (): string => { frameSeq += 1; return `f${frameSeq}`; };
 const roundT = (t: number): number => Math.round(t * 1000) / 1000;
 export const formatNum = (value: number): string => String(Math.round(value * 10000) / 10000);
 const parseNum = (text: string): number => (text.trim() === '' ? Number.NaN : Number(text));
@@ -63,52 +56,72 @@ export function editablePropsOf(material: Material, initial: CustomActionDef | n
   );
 }
 
-const legacyKeys = (def: CustomActionDef, track: CustomActionTrack, spec: PropertySpec, fallback: number): KeyDraft[] => {
-  if (track.keys !== undefined) {
-    return track.keys.map((key) => ({ id: newKeyId(), t: key.t, v: formatNum(key.v) }));
-  }
-  const from = track.from ?? spec.default ?? fallback;
-  const to = track.to ?? from;
-  return [
-    { id: newKeyId(), t: 0, v: formatNum(from) },
-    { id: newKeyId(), t: def.dur, v: formatNum(to) },
-  ];
+const liveValueOf = (id: string, spec: PropertySpec, current: Readonly<Record<string, number>>): number => {
+  const value = current[id];
+  return Number.isFinite(value) ? clampPropertyValue(spec, value as number) : spec.default;
 };
 
-function initialDrafts(
-  props: readonly PropEntry[],
-  initial: CustomActionDef | null,
-  current: Readonly<Record<string, number>>,
-): TrackDrafts {
-  const saved = new Map((initial?.tracks ?? []).map((track) => [track.prop, track]));
-  const dur = initial?.dur ?? 1;
-  const out: Record<string, TrackDraft> = {};
-  for (const [id, spec] of props) {
-    const now = formatNum(current[id] ?? spec.default);
-    const track = saved.get(id);
-    if (track !== undefined && initial !== null) {
-      out[id] = { on: true, keys: legacyKeys(initial, track, spec, current[id] ?? spec.default) };
+const sortedFrames = (frames: readonly FrameDraft[]): FrameDraft[] =>
+  [...frames].sort((a, b) => a.t - b.t || a.id.localeCompare(b.id));
+
+function frameTimesOf(def: CustomActionDef): number[] {
+  const times: number[] = [];
+  for (const track of def.tracks) {
+    if (track.keys !== undefined) {
+      for (const key of track.keys) times.push(key.t);
     } else {
-      out[id] = {
-        on: false,
-        keys: [{ id: newKeyId(), t: 0, v: now }, { id: newKeyId(), t: dur, v: now }],
-      };
+      times.push(0, def.dur);
     }
+  }
+  times.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const t of times) {
+    const last = out[out.length - 1];
+    if (last === undefined || Math.abs(t - last) > 1e-6) out.push(t);
+  }
+  return out.length === 0 ? [0] : out;
+}
+
+function valuesAt(
+  def: CustomActionDef,
+  t: number,
+  props: readonly PropEntry[],
+  current: Readonly<Record<string, number>>,
+): Record<string, string> {
+  const ease = EASE[def.easing];
+  const tracks = new Map(def.tracks.map((track) => [track.prop, track]));
+  const out: Record<string, string> = {};
+  for (const [id, spec] of props) {
+    const track = tracks.get(id);
+    let value = liveValueOf(id, spec, current);
+    if (track?.keys !== undefined) {
+      value = sampleKeys(track.keys.map((key) => ({ t: key.t, v: key.v })), t, ease);
+    } else if (track !== undefined) {
+      const from = track.from ?? spec.default ?? value;
+      const to = track.to ?? from;
+      const p = def.dur > 0 ? Math.min(1, Math.max(0, t / def.dur)) : 0;
+      value = from + (to - from) * ease(p);
+    }
+    out[id] = formatNum(clampPropertyValue(spec, value));
   }
   return out;
 }
 
-export function sampleDraft(keys: readonly KeyDraft[], time: number, easing: CustomActionEasing): number {
-  const ease = EASE[easing];
-  const sorted = keys
-    .map((key) => ({ t: key.t, v: parseNum(key.v) }))
-    .filter((key) => Number.isFinite(key.v))
-    .sort((a, b) => a.t - b.t);
+export function sampleFrames(
+  frames: readonly FrameDraft[],
+  prop: string,
+  time: number,
+  easing: CustomActionEasing,
+): number {
+  const sorted = sortedFrames(frames)
+    .map((frame) => ({ t: frame.t, v: parseNum(frame.values[prop] ?? '') }))
+    .filter((item) => Number.isFinite(item.v));
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
   if (first === undefined) return Number.NaN;
   if (last === undefined || sorted.length === 1 || time <= first.t) return first.v;
   if (time >= last.t) return last.v;
+  const ease = EASE[easing];
   for (let i = 1; i < sorted.length; i += 1) {
     const a = sorted[i - 1];
     const b = sorted[i];
@@ -119,17 +132,20 @@ export function sampleDraft(keys: readonly KeyDraft[], time: number, easing: Cus
   return last.v;
 }
 
-function rescaleKeys(keys: readonly KeyDraft[], ratio: number, dur: number): KeyDraft[] {
-  let prev = -1;
-  return [...keys]
-    .sort((a, b) => a.t - b.t)
-    .map((key) => {
-      let t = Math.min(dur, Math.max(0, roundT(key.t * ratio)));
-      if (t <= prev) t = Math.min(dur, roundT(prev + 0.001));
-      if (t <= prev) t = prev;
-      prev = t;
-      return { ...key, t };
-    });
+function sampleKeys(keys: readonly { readonly t: number; readonly v: number }[], time: number, ease: (t: number) => number): number {
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  if (first === undefined) return Number.NaN;
+  if (last === undefined || keys.length === 1 || time <= first.t) return first.v;
+  if (time >= last.t) return last.v;
+  for (let i = 1; i < keys.length; i += 1) {
+    const a = keys[i - 1];
+    const b = keys[i];
+    if (a === undefined || b === undefined || time > b.t) continue;
+    const p = b.t <= a.t ? 1 : (time - a.t) / (b.t - a.t);
+    return a.v + (b.v - a.v) * ease(Math.min(1, Math.max(0, p)));
+  }
+  return last.v;
 }
 
 export function initActionEditor(
@@ -138,15 +154,18 @@ export function initActionEditor(
   current: Readonly<Record<string, number>>,
 ): ActionEditorState {
   const props = editablePropsOf(material, initial);
-  const drafts = initialDrafts(props, initial, current);
-  const selectedProp = Object.entries(drafts).find(([, draft]) => draft.on)?.[0] ?? props[0]?.[0] ?? null;
-  const selected = selectedProp === null ? undefined : drafts[selectedProp];
-  const selectedKeyId = selected?.on === true ? selected.keys[0]?.id ?? null : null;
   const dur = initial?.dur ?? 1;
+  const frames: FrameDraft[] = initial === null
+    ? [{
+      id: newFrameId(),
+      t: 0,
+      values: Object.fromEntries(props.map(([id, spec]) => [id, formatNum(liveValueOf(id, spec, current))])),
+    }]
+    : frameTimesOf(initial).map((t) => ({ id: newFrameId(), t, values: valuesAt(initial, t, props, current) }));
   return {
     label: initial?.label ?? '', dur, durText: formatNum(dur),
-    easing: initial?.easing ?? 'linear', drafts, selectedProp, selectedKeyId, playhead: 0,
-    previewTick: 0, error: null,
+    easing: initial?.easing ?? 'linear', frames, selectedFrameId: frames[0]?.id ?? null,
+    playhead: frames[0]?.t ?? 0, previewTick: 0, error: null,
   };
 }
 
@@ -156,103 +175,91 @@ export function buildDef(state: ActionEditorState, props: readonly PropEntry[], 
   const name = state.label.trim();
   if (name === '') return { error: '给这个包装起个名字' };
   if (!(state.dur > 0)) return { error: '时长必须是大于 0 的数' };
-  const tracks: CustomActionTrack[] = [];
-  for (const [prop, spec] of props) {
-    const draft = state.drafts[prop];
-    if (draft === undefined || !draft.on) continue;
-    if (draft.keys.length === 0) return { error: `「${shortLabelOf(spec)}」至少要有一个关键帧` };
-    const keys: CustomActionKey[] = [];
-    for (const key of [...draft.keys].sort((a, b) => a.t - b.t)) {
-      const v = parseNum(key.v);
-      if (!Number.isFinite(v)) return { error: `「${shortLabelOf(spec)}」的关键帧值要填数字` };
-      if (!Number.isFinite(key.t) || key.t < 0 || key.t > state.dur + 1e-9) {
-        return { error: `「${shortLabelOf(spec)}」的关键帧时间要在 0 到 ${formatNum(state.dur)}s 之间` };
-      }
-      keys.push({ t: roundT(key.t), v: clampPropertyValue(spec, v) });
+  if (props.length === 0) return { error: '没有可写的连续属性' };
+  const frames = sortedFrames(state.frames);
+  if (frames.length === 0) return { error: '至少要有一个关键帧' };
+  const keysByProp = new Map<string, CustomActionKey[]>(props.map(([prop]) => [prop, []]));
+  let prevT = -1;
+  for (const frame of frames) {
+    if (!Number.isFinite(frame.t) || frame.t < 0 || frame.t > state.dur + 1e-9) {
+      return { error: `关键帧时间要在 0 到 ${formatNum(state.dur)}s 之间` };
     }
-    for (let i = 1; i < keys.length; i += 1) {
-      const prev = keys[i - 1];
-      const cur = keys[i];
-      if (prev !== undefined && cur !== undefined && cur.t <= prev.t) {
-        return { error: `「${shortLabelOf(spec)}」有两个关键帧时间相同（${cur.t}s），请错开` };
-      }
+    if (frame.t <= prevT) return { error: `有两个关键帧时间相同（${formatNum(frame.t)}s），请错开` };
+    prevT = frame.t;
+    for (const [prop, spec] of props) {
+      const v = parseNum(frame.values[prop] ?? '');
+      if (!Number.isFinite(v)) return { error: `「${shortLabelOf(spec)}」的 ${formatNum(frame.t)}s 帧值要填数字` };
+      keysByProp.get(prop)?.push({ t: roundT(frame.t), v: clampPropertyValue(spec, v) });
     }
-    tracks.push({ prop, keys });
   }
-  if (tracks.length === 0) return { error: '至少勾选一个参与变化的属性轨道' };
+  const tracks: CustomActionTrack[] = props.map(([prop]) => ({ prop, keys: keysByProp.get(prop) ?? [] }));
   return { def: { id, label: name, dur: roundT(state.dur), lockDur: false, easing: state.easing, tracks } };
 }
 
-function withDraft(state: ActionEditorState, prop: string, draft: TrackDraft, extra: Partial<ActionEditorState> = {}): ActionEditorState {
-  return { ...state, ...extra, drafts: { ...state.drafts, [prop]: draft }, error: null, previewTick: state.previewTick + 1 };
+function withFrames(state: ActionEditorState, frames: readonly FrameDraft[], extra: Partial<ActionEditorState> = {}): ActionEditorState {
+  return { ...state, ...extra, frames: sortedFrames(frames), error: null, previewTick: state.previewTick + 1 };
 }
 
-function reduceToggle(state: ActionEditorState, action: Extract<ActionEditorAction, { type: 'toggle' }>): ActionEditorState {
-  const draft = state.drafts[action.prop];
-  if (draft === undefined) return state;
-  const keys = draft.keys.length === 0
-    ? [{ id: newKeyId(), t: 0, v: formatNum(action.current || action.spec.default) }]
-    : draft.keys;
-  const draftOn = { ...draft, on: action.on, keys };
-  const extra = action.on ? { selectedProp: action.prop, selectedKeyId: keys[0]?.id ?? null } : {};
-  return withDraft(state, action.prop, draftOn, extra);
-}
-
-function reduceMoveKey(state: ActionEditorState, prop: string, keyId: string, t: number): ActionEditorState {
-  const draft = state.drafts[prop];
-  if (draft === undefined) return state;
-  const sorted = [...draft.keys].sort((a, b) => a.t - b.t);
-  const index = sorted.findIndex((key) => key.id === keyId);
+function reduceMoveFrame(state: ActionEditorState, frameId: string, t: number): ActionEditorState {
+  const frames = sortedFrames(state.frames);
+  const index = frames.findIndex((frame) => frame.id === frameId);
   if (index < 0) return state;
-  const prev = sorted[index - 1];
-  const next = sorted[index + 1];
+  const prev = frames[index - 1];
+  const next = frames[index + 1];
   const minT = prev === undefined ? 0 : prev.t + 0.01;
   const maxT = next === undefined ? state.dur : next.t - 0.01;
-  const nextT = roundT(maxT < minT ? sorted[index]?.t ?? t : Math.min(maxT, Math.max(minT, t)));
-  const keys = draft.keys.map((key) => (key.id === keyId ? { ...key, t: nextT } : key));
-  return withDraft(state, prop, { ...draft, keys }, { selectedProp: prop, selectedKeyId: keyId, playhead: nextT });
+  const nextT = roundT(maxT < minT ? frames[index]?.t ?? t : Math.min(maxT, Math.max(minT, t)));
+  const updated = frames.map((frame) => (frame.id === frameId ? { ...frame, t: nextT } : frame));
+  return withFrames(state, updated, { selectedFrameId: frameId, playhead: nextT });
 }
 
-function reduceAddKey(state: ActionEditorState, prop: string, t: number, spec: PropertySpec, live: number): ActionEditorState {
-  const draft = state.drafts[prop];
-  if (draft === undefined) return state;
+function reduceAddFrame(state: ActionEditorState, t: number, live: Readonly<Record<string, number>>): ActionEditorState {
   const at = roundT(Math.min(state.dur, Math.max(0, t)));
-  const existing = draft.keys.find((key) => Math.abs(key.t - at) < 0.01);
+  const existing = state.frames.find((frame) => Math.abs(frame.t - at) < 0.01);
   if (existing !== undefined) {
-    return { ...state, selectedProp: prop, selectedKeyId: existing.id, error: `${formatNum(at)}s 已有该属性的关键帧，直接选中它修改即可` };
+    return { ...state, selectedFrameId: existing.id, playhead: existing.t, error: `${formatNum(at)}s 已有帧，直接选中它修改即可` };
   }
-  const fallback = sampleDraft(draft.keys, at, state.easing);
-  const value = Number.isFinite(live) ? live : Number.isFinite(fallback) ? fallback : spec.default;
-  const key: KeyDraft = { id: newKeyId(), t: at, v: formatNum(clampPropertyValue(spec, value)) };
-  const keys = [...draft.keys, key].sort((a, b) => a.t - b.t);
-  return withDraft(state, prop, { ...draft, keys }, { selectedProp: prop, selectedKeyId: key.id, playhead: at });
+  const propIds = Object.keys(state.frames[0]?.values ?? {});
+  if (propIds.length === 0) return { ...state, error: '没有可写的连续属性' };
+  const values: Record<string, string> = {};
+  for (const prop of propIds) {
+    const liveValue = live[prop];
+    const fallback = sampleFrames(state.frames, prop, at, state.easing);
+    const value = Number.isFinite(liveValue) ? (liveValue as number) : fallback;
+    values[prop] = formatNum(Number.isFinite(value) ? value : 0);
+  }
+  const frame: FrameDraft = { id: newFrameId(), t: at, values };
+  return withFrames(state, [...state.frames, frame], { selectedFrameId: frame.id, playhead: at });
 }
 
-function reduceDeleteKey(state: ActionEditorState): ActionEditorState {
-  const prop = state.selectedProp;
-  const draft = prop === null ? undefined : state.drafts[prop];
-  if (prop === null || draft === undefined || state.selectedKeyId === null) return state;
-  if (draft.keys.length <= 1) return { ...state, error: '每条轨道至少保留一个关键帧' };
-  const sorted = [...draft.keys].sort((a, b) => a.t - b.t);
-  const index = sorted.findIndex((key) => key.id === state.selectedKeyId);
-  const rest = sorted.filter((key) => key.id !== state.selectedKeyId);
-  const nextKey = rest[Math.min(index, rest.length - 1)];
-  const keys = draft.keys.filter((key) => key.id !== state.selectedKeyId);
-  return withDraft(state, prop, { ...draft, keys }, { selectedKeyId: nextKey?.id ?? null });
+function reduceDeleteFrame(state: ActionEditorState): ActionEditorState {
+  const id = state.selectedFrameId;
+  if (id === null) return state;
+  const frames = sortedFrames(state.frames);
+  if (frames.length <= 1) return { ...state, error: '至少要保留一个关键帧' };
+  const index = frames.findIndex((frame) => frame.id === id);
+  if (index < 0) return state;
+  const rest = frames.filter((frame) => frame.id !== id);
+  const nextFrame = rest[Math.min(index, rest.length - 1)];
+  return withFrames(state, rest, {
+    selectedFrameId: nextFrame?.id ?? null,
+    playhead: nextFrame?.t ?? state.playhead,
+  });
 }
 
 function reduceDur(state: ActionEditorState, text: string): ActionEditorState {
   const next = parseNum(text);
   if (!Number.isFinite(next) || !(next > 0) || next === state.dur) return { ...state, durText: text, error: null };
   const ratio = next / state.dur;
-  const drafts: Record<string, TrackDraft> = {};
-  for (const [prop, draft] of Object.entries(state.drafts)) {
-    drafts[prop] = { ...draft, keys: rescaleKeys(draft.keys, ratio, next) };
-  }
-  return {
-    ...state, durText: text, dur: next, drafts, playhead: Math.min(state.playhead, next),
-    error: null, previewTick: state.previewTick + 1,
-  };
+  let prev = -1;
+  const frames = sortedFrames(state.frames).map((frame) => {
+    let t = Math.min(next, Math.max(0, roundT(frame.t * ratio)));
+    if (t <= prev) t = Math.min(next, roundT(prev + 0.001));
+    if (t <= prev) t = prev;
+    prev = t;
+    return { ...frame, t };
+  });
+  return withFrames(state, frames, { durText: text, dur: next, playhead: Math.min(state.playhead, next) });
 }
 
 export function reduceActionEditor(state: ActionEditorState, action: ActionEditorAction): ActionEditorState {
@@ -260,23 +267,21 @@ export function reduceActionEditor(state: ActionEditorState, action: ActionEdito
     case 'label': return { ...state, label: action.value, error: null };
     case 'dur': return reduceDur(state, action.text);
     case 'easing': return { ...state, easing: action.value, error: null, previewTick: state.previewTick + 1 };
-    case 'toggle': return reduceToggle(state, action);
-    case 'selectProp': return { ...state, selectedProp: action.prop, error: null };
     case 'seek': return { ...state, playhead: Math.min(state.dur, Math.max(0, action.t)), error: null, previewTick: state.previewTick + 1 };
-    case 'selectKey': {
-      const key = state.drafts[action.prop]?.keys.find((item) => item.id === action.keyId);
-      if (key === undefined) return state;
-      return { ...state, selectedProp: action.prop, selectedKeyId: action.keyId, playhead: key.t, error: null, previewTick: state.previewTick + 1 };
+    case 'selectFrame': {
+      const frame = state.frames.find((item) => item.id === action.frameId);
+      if (frame === undefined) return state;
+      return { ...state, selectedFrameId: frame.id, playhead: frame.t, error: null, previewTick: state.previewTick + 1 };
     }
-    case 'moveKey': return reduceMoveKey(state, action.prop, action.keyId, action.t);
-    case 'addKey': return reduceAddKey(state, action.prop, action.t, action.spec, action.live);
-    case 'setKeyValue': {
-      const draft = state.drafts[action.prop];
-      if (draft === undefined) return state;
-      const keys = draft.keys.map((key) => (key.id === action.keyId ? { ...key, v: action.v } : key));
-      return withDraft(state, action.prop, { ...draft, keys });
+    case 'moveFrame': return reduceMoveFrame(state, action.frameId, action.t);
+    case 'addFrame': return reduceAddFrame(state, action.t, action.live);
+    case 'setFrameValue': {
+      const frames = state.frames.map((frame) =>
+        frame.id === action.frameId ? { ...frame, values: { ...frame.values, [action.prop]: action.v } } : frame,
+      );
+      return withFrames(state, frames);
     }
-    case 'deleteKey': return reduceDeleteKey(state);
+    case 'deleteFrame': return reduceDeleteFrame(state);
     case 'error': return { ...state, error: action.message };
   }
 }
