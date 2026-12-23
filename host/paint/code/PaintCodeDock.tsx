@@ -1,4 +1,4 @@
-// 绘画区右栏「程序化实例」坞：连续属性面板 + 动作分区 + 绑定提示。
+// 绘画区程序化实例的右栏坞：拆成「基础属性 / 动作 / 操作提示」三张独立可关的 dock。
 // 面板只认 Material.properties / bindings / actions，不认识具体素材。
 import type { Prototype } from '../../../contract/schema/prototype.ts';
 import type { PropertySpec } from '../../../contract/types.ts';
@@ -73,30 +73,40 @@ export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; read
   const legacyPlain = material !== null && props.length === 0 && actions.length === 0 && material.bindings.length === 0;
   const status = code.loadError ?? (material === null ? `正在加载 ${proto.file} …` : null);
   return (
-    <DockFrame id="shape" title="程序化实例" summary={proto.kind}>
-      {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
-      {code.notice !== null ? <p className="note bad" data-testid="code-notice">{code.notice}</p> : null}
-      {legacyPlain ? (
+    <>
+      <DockFrame id="code-base" title="基础属性" summary={proto.kind}>
+        {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
+        {code.notice !== null ? <p className="note bad" data-testid="code-notice">{code.notice}</p> : null}
+        {legacyPlain ? (
+          <>
+            <p className="note" data-testid="code-legacy-note">
+              这份素材只声明了旧式自绘契约，没有连续属性 / 事件绑定 / 动作包装：本页只能静态预览，拖不动也点不出动作；请切到左侧带控制面的程序化素材（如 cube-pilot）。
+            </p>
+            <p className="note">素材：{proto.kind} · 本页只做静态预览，不写盘。</p>
+          </>
+        ) : null}
+        {material === null || legacyPlain ? null : (
+          <>
+            <div data-testid="code-properties">
+              {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
+              {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} />)}
+            </div>
+            <div className="code-reset-row">
+              <button type="button" className="code-reset-btn" data-testid="code-reset" onClick={code.resetProps}>复位属性与时长</button>
+            </div>
+          </>
+        )}
+      </DockFrame>
+      {material !== null && !legacyPlain ? (
         <>
-          <p className="note" data-testid="code-legacy-note">
-            这份素材只声明了旧式自绘契约，没有连续属性 / 事件绑定 / 动作包装：本页只能静态预览，拖不动也点不出动作；请切到左侧带控制面的程序化素材（如 cube-pilot）。
-          </p>
-          <p className="note">素材：{proto.kind} · 本页只做静态预览，不写盘。</p>
+          <DockFrame id="code-actions" title="动作">
+            <PaintCodeActions proto={proto} code={code} material={material} />
+          </DockFrame>
+          <DockFrame id="code-hints" title="操作提示">
+            <BindingHints proto={proto} code={code} />
+          </DockFrame>
         </>
       ) : null}
-      {material === null || legacyPlain ? null : (
-        <>
-          <div data-testid="code-properties">
-            {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
-            {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} />)}
-          </div>
-          <PaintCodeActions proto={proto} code={code} material={material} />
-          <div className="code-reset-row">
-            <button type="button" className="code-reset-btn" data-testid="code-reset" onClick={code.resetProps}>复位属性与时长</button>
-          </div>
-          <BindingHints proto={proto} code={code} />
-        </>
-      )}
-    </DockFrame>
+    </>
   );
 }

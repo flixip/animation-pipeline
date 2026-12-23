@@ -17,6 +17,7 @@ import type { PaintDockLayout } from './docks/dock-layout.ts';
 import { dockEventStateOf, useDockEvents } from './docks/dock-events.ts';
 import { DockMenu } from './docks/DockMenu.tsx';
 import { dockMenuStateOf, offToolsOnClose, toolbarPropsOf } from './docks/paint-toolbar-model.ts';
+import { PaintCodeToolbar } from './code/PaintCodeToolbar.tsx';
 import { hintOf, statusOf } from './ops/paint-status.ts';
 import { usePaintLab } from './hooks/usePaintLab.ts';
 import { usePaintState } from './hooks/usePaintState.ts';
@@ -93,6 +94,13 @@ export function PaintArea() {
   const pushLog = paint.log.push;
   // 写盘那句话在 `useBoneEdit` 里更细（"已删部件 board"），状态栏只显示兜底文案；
   // 两处都递进来，日志才看得出"这一步到底写了什么"。
+  const codeMode = scene.found?.proto.engine === 'code';
+  const hint = codeMode
+    ? '拖拽 / 滚轮 / 点击由素材当场计算 · 右侧面板调属性与试播动作'
+    : hintOf(mode, editSub, addMode, bindPick, superPick, pull !== null, paint.bindPickMode);
+  const shownStatus = codeMode
+    ? (paint.code.loadError ?? (paint.code.material === null ? '正在加载程序化实例…' : '程序化实例预览'))
+    : statusText;
   const detail = paint.bones.status;
   useEffect(() => { pushLog(statusText); }, [statusText, pushLog]);
   useEffect(() => { if (detail !== undefined) pushLog(detail); }, [detail, pushLog]);
@@ -125,7 +133,7 @@ export function PaintArea() {
         </button>
         <PaintToolbarBlock paint={paint} docks={docks} />
         <PaintStageBlock paint={paint} />
-        <PaintStatusBar hint={hintOf(mode, editSub, addMode, bindPick, superPick, pull !== null, paint.bindPickMode)} status={statusText} />
+        <PaintStatusBar hint={hint} status={shownStatus} />
       </main>
       <PaintRight paint={paint} docks={docks} />
       <PageOverlays />
@@ -135,6 +143,19 @@ export function PaintArea() {
 
 /** 工具条与「视图」菜单：props 拼装在 `paint-toolbar-model.ts`，这里只负责把菜单节点挂回去。 */
 function PaintToolbarBlock({ paint, docks }: { readonly paint: PaintState; readonly docks: PaintDockLayout }) {
+  if (paint.scene.found?.proto.engine === 'code') {
+    return (
+      <PaintCodeToolbar
+        layout={docks}
+        canUndo={paint.canUndo}
+        canRedo={paint.canRedo}
+        undoBusy={paint.undoBusy}
+        onUndo={paint.undo}
+        onRedo={paint.redo}
+        onFit={paint.fit}
+      />
+    );
+  }
   return (
     <PaintToolbar
       {...toolbarPropsOf(paint)}

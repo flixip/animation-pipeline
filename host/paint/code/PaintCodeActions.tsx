@@ -126,7 +126,7 @@ export function PaintCodeActions({
   return (
     <div className="part-bind-sect" data-testid="code-actions">
       <div className="skbound-head code-actions-head">
-        <span>动作<span className="skbound-count">· {actions.length}</span></span>
+        <span>共 {actions.length} 个</span>
         <button
           type="button"
           className="code-new-action"

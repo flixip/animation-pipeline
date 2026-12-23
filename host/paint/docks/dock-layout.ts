@@ -31,7 +31,10 @@ export type PaintDockId =
   | 'timeline'
   | 'instance'
   | 'clip-info'
-  | 'add';
+  | 'add'
+  | 'code-base'
+  | 'code-actions'
+  | 'code-hints';
 
 /** 与 draw 的 `DOCK_DEF[id].group` 一一对应；不在表里的 = 不互斥。 */
 const TOOL_GROUP: ReadonlySet<PaintDockId> = new Set<PaintDockId>([
@@ -81,6 +84,14 @@ export const CLIP_DOCK_MENU: readonly { readonly id: PaintDockId; readonly label
   { id: 'log', label: '日志' },
   { id: 'camera', label: '摄像机' },
 ];
+
+/** 程序化实例专用坞：基础属性 / 动作 / 操作提示各自独立可关，顶部按钮直接切换。 */
+export const CODE_DOCK_MENU: readonly { readonly id: PaintDockId; readonly label: string }[] = [
+  { id: 'code-base', label: '基础属性' },
+  { id: 'code-actions', label: '动作' },
+  { id: 'code-hints', label: '操作提示' },
+];
+export const CODE_DOCK_IDS: readonly PaintDockId[] = CODE_DOCK_MENU.map((item) => item.id);
 
 /** 启动时开着的：draw 的 index.html 里每张 dock 都写了 `hidden`，即默认全关，
  *  由 setMode 把「实例属性」打开；「显示 / 视图」也要从菜单手动打开。 */

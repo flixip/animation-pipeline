@@ -1766,7 +1766,7 @@ html {
   box-shadow: none;
   overflow: visible;
 }
-.wrap.studio .docks[data-mode='code'] .dock + .dock {
+.wrap.studio .docks[data-mode='code'] .dock:not([hidden]) + .dock:not([hidden]) {
   border-top: 1px solid #242b35;
 }
 .wrap.studio .docks[data-mode='code'] .dock-head {
@@ -1795,9 +1795,14 @@ html {
   padding: 12px 14px 18px;
 }
 .wrap.studio .docks[data-mode='code'] #code-properties {
-  padding-bottom: 10px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid #242b35;
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+.code-tools .tgroup:first-child .brush.on,
+.code-tools .tgroup:first-child .brush.on:hover {
+  background: #26344a;
+  color: #dce9f8;
 }
 .wrap.studio .docks[data-mode='code'] #code-properties .row {
   margin: 6px 0;
@@ -1971,6 +1976,8 @@ html {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #2a3442;
 }
 .code-reset-btn {
   height: 26px;
@@ -1989,9 +1996,9 @@ html {
   color: #e6f0fb;
 }
 .code-hints {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed #2a3442;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 .code-hints .note {
   margin: 3px 0 0;

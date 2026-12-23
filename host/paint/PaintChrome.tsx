@@ -20,6 +20,7 @@ import { ViewDock } from './docks/ViewDock.tsx';
 import { DockGateContext } from './docks/dock-gate.ts';
 import type { DockGate } from './docks/dock-gate.ts';
 import type { PaintDocksProps } from './docks/paint-docks-model.ts';
+import { CODE_DOCK_IDS } from './docks/dock-layout.ts';
 
 export function PaintDocks(props: PaintDocksProps) {
   const { found, skeleton, edit = false, layout } = props;
@@ -39,11 +40,13 @@ export function PaintDocks(props: PaintDocksProps) {
   // 显隐交给注册表（draw 的 `hidden`）：卡片照旧全挂，能不能看见由 `dock-layout` 说了算。
   // 全关时 `.docks` 里一张卡都不占位，坞就等于关掉了（draw 里也是这个效果）。
   if (found.proto.engine === 'code') {
+    const openCount = layout === undefined
+      ? CODE_DOCK_IDS.length
+      : layout.openIds.filter((id) => CODE_DOCK_IDS.includes(id)).length;
     return (
       <DockGateContext.Provider value={gate}>
-        <aside className="docks" data-testid="paint-dock" data-mode="code" data-open-count={layout?.openIds.length ?? 0}>
+        <aside className="docks" data-testid="paint-dock" data-mode="code" data-open-count={openCount}>
           {props.codeDock}
-          {props.logDock}
         </aside>
       </DockGateContext.Provider>
     );

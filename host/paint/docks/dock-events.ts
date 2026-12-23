@@ -27,6 +27,8 @@ export interface DockEventState {
   readonly createPending: boolean;
   readonly brushOn: boolean;
   readonly weightOn: boolean;
+  /** 当前选中的程序化实例 kind；非空时走专用坞，不套用 fig 的对象/编辑/骨架规则。 */
+  readonly codeKind: string | null;
 }
 
 /** 从台面状态挑出坞事件表的入参（字段口径见上；原来内联在 `PaintArea` 里）。 */
@@ -50,6 +52,7 @@ export function dockEventStateOf(paint: PaintState): DockEventState {
     // 笔刷坞在编辑态其实一直没被这条打开过。
     brushOn: paint.brush !== undefined && (paint.mode !== 'edit' || paint.part !== null) && (paint.brush.active || paint.brush.eraseActive),
     weightOn: paint.weight.active,
+    codeKind: paint.scene.found?.proto.engine === 'code' ? paint.scene.found.proto.kind : null,
   };
 }
 
@@ -65,6 +68,14 @@ const RIG_DOCKS = ['rigtree', 'rig', 'pose', 'weight'] as const;
  *   工具           → 引力场 / 创建几何 / 手绘 / 归点 各开自己那张（同组会顶掉上一张）
  */
 function applyDocks(layout: PaintDockLayout, s: DockEventState): void {
+  if (s.codeKind !== null) {
+    // 程序化实例只有基础属性 / 动作 / 操作提示三张专用坞；开合由专门事件和用户手动控制。
+    layout.close('shape');
+    layout.close('selection');
+    for (const id of EDIT_DOCKS) layout.close(id);
+    for (const id of RIG_DOCKS) layout.close(id);
+    return;
+  }
   if (s.mode === 'object') {
     layout.close('rigtree');
     layout.close('rig');
@@ -127,7 +138,9 @@ function applyDocks(layout: PaintDockLayout, s: DockEventState): void {
 
 export function useDockEvents(layout: PaintDockLayout, state: DockEventState): void {
   const prev = useRef<string>('');
+  const codeRef = useRef<string | null>(null);
   const key = [
+    state.codeKind ?? '-',
     state.mode,
     state.editSub,
     state.skeletonTab,
@@ -145,6 +158,14 @@ export function useDockEvents(layout: PaintDockLayout, state: DockEventState): v
     state.weightOn ? 'w1' : 'w0',
   ].join('|');
   useEffect(() => {
+    if (state.codeKind !== null && codeRef.current !== state.codeKind) {
+      codeRef.current = state.codeKind;
+      layout.open('code-base');
+      layout.open('code-actions');
+      layout.open('code-hints');
+      return;
+    }
+    if (state.codeKind === null) codeRef.current = null;
     if (key === prev.current) return;
     prev.current = key;
     applyDocks(layout, state);
