@@ -3,6 +3,7 @@
 import { useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { TICK_CANDIDATES, ticksOf } from '../../clip/clip-scale.ts';
+import { HelpTip } from '../../components/ui/HelpTip.tsx';
 import type { FrameDraft } from './paint-code-action-model.ts';
 
 interface Props {
@@ -134,6 +135,21 @@ function MiniBlock({ name, dur, frames, selectedFrameId, rootRef, onSelectFrame,
   );
 }
 
+function TimelineHead({ playhead, dur }: { readonly playhead: number; readonly dur: number }) {
+  return (
+    <div className="code-mt-head">
+      <span className="code-mt-title">
+        时间轴
+        <HelpTip
+          text="点刻度 / 拖时针定位，拖菱形改时间；方向键逐帧，Home / End 到首尾。属性在「属性」dock 调，选中帧时改值即更新该帧，点「打关键帧」记录当前全部属性。"
+          testId="code-mt-help"
+        />
+      </span>
+      <b data-testid="code-mt-now">{timeText(playhead)} / {timeText(dur)}s</b>
+    </div>
+  );
+}
+
 export function PaintCodeMiniTimeline({
   name, dur, fps, playhead, selectedFrameId, frames, onSeek, onSelectFrame, onMoveFrame,
 }: Props) {
@@ -161,10 +177,7 @@ export function PaintCodeMiniTimeline({
   };
   return (
     <div className="code-mt" data-testid="code-mt">
-      <div className="code-mt-head">
-        <span>时间轴</span>
-        <b data-testid="code-mt-now">{timeText(playhead)} / {timeText(dur)}s</b>
-      </div>
+      <TimelineHead playhead={playhead} dur={dur} />
       <div
         ref={rootRef}
         className="code-mt-track"
@@ -206,7 +219,6 @@ export function PaintCodeMiniTimeline({
           <span className="clip-tl-playhead-hit" data-testid="code-mt-playhead-hit" />
         </div>
       </div>
-      <p className="note code-mt-tip">点刻度 / 拖时针定位，拖菱形改时间；属性在「属性」dock 调，选中帧时改值即更新该帧，点「打关键帧」记录当前全部属性。</p>
     </div>
   );
 }

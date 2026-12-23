@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Empty } from '../atoms/Empty.tsx';
+import { HelpTip } from '../ui/HelpTip.tsx';
 import { readStorage, writeStorage } from '../../store/storage.ts';
 import { useDockGate } from '../../paint/docks/dock-gate.ts';
 import type { PaintDockId } from '../../paint/docks/dock-layout.ts';
@@ -23,6 +24,8 @@ export interface DockFrameProps {
   readonly title: string;
   /** 标题行右侧的一行摘要（折叠时也看得见）。 */
   readonly summary?: string;
+  /** 标题旁的圆形问号帮助：全文放 title 气泡，不占 dock 正文。 */
+  readonly help?: string;
   /** 空态文案；非空时只显示它，不挂子组件。 */
   readonly emptyHint?: string;
   /** 记忆键前缀：绘画台 `paint` / 剪辑页 `clip`。 */
@@ -30,7 +33,7 @@ export interface DockFrameProps {
   readonly children?: ReactNode;
 }
 
-export function DockFrame({ id, title, summary, emptyHint, page = 'paint', children }: DockFrameProps) {
+export function DockFrame({ id, title, summary, help, emptyHint, page = 'paint', children }: DockFrameProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => !readOpen(page, id));
   const gate = useDockGate();
   const toggle = (): void => {
@@ -41,7 +44,10 @@ export function DockFrame({ id, title, summary, emptyHint, page = 'paint', child
   return (
     <section className="dock" data-dock={id} data-open={collapsed ? '0' : '1'} hidden={gate !== null && !gate.isOpen(id as PaintDockId)}>
       <header className="dock-head">
-        <span>{title}</span>
+        <span>
+          {title}
+          {help === undefined ? null : <HelpTip text={help} testId={`dock-${id}-help`} />}
+        </span>
         {summary === undefined ? null : <span className="muted">{summary}</span>}
         <button
           type="button"

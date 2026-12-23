@@ -1566,6 +1566,33 @@ html {
   box-shadow: inset 0 0 0 1px rgba(255, 212, 121, .12);
 }
 
+/* 能力点旁的圆形问号 helper：与剪辑区 .ci-help 同规格，说明收进 title 气泡。 */
+.help-tip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  border: 1px solid #303a47;
+  border-radius: 50%;
+  color: #7f8b9a;
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+  vertical-align: middle;
+  cursor: help;
+  user-select: none;
+}
+.help-tip:hover { color: #dbe6f4; border-color: #46556a; }
+.dock .dock-head > span:first-child { display: inline-flex; align-items: center; }
+.dock .dock-head .help-tip { flex: none; letter-spacing: 0; text-transform: none; }
+
 /* 编辑坞底部操作说明收进默认收起的「帮助」分区，避免线属性坞过长。 */
 .dock details.dock-sect.paint-help > summary {
   display: flex;
@@ -1587,10 +1614,13 @@ html {
 .dock details.dock-sect.paint-help[open] > summary::after {
   transform: rotate(45deg);
 }
-.dock details.dock-sect.paint-help > .note {
+.dock details.dock-sect.paint-help > .note,
+.dock details.dock-sect.paint-help .dock-sect-b .note {
   margin: 6px 0 0;
   line-height: 1.5;
 }
+.dock details.dock-sect.paint-help .dock-sect-b .note + .note { margin-top: 5px; }
+.dock details.dock-sect.paint-help .dock-sect-b .note { margin-bottom: 0; }
 
 /* 11) 绘画唯一左侧栏可拖边调宽（2026-12-20）：与剪辑区左右栏同一套手感——
        6px 透明热区骑在侧栏右缘，hover / 拖动时显示 1px 蓝细线；只改宽，到最小宽度（240）就停、
@@ -2024,21 +2054,6 @@ html {
   border-color: #45607f;
   color: #e6f0fb;
 }
-.code-hints {
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px dashed #2a3442;
-}
-.code-hints .note {
-  margin: 3px 0 0;
-  font-size: 10px;
-  line-height: 1.55;
-  color: #7f8b9a;
-}
-.code-hints .note:last-child {
-  margin-top: 7px;
-  color: #6d7887;
-}
 .code-editor {
   margin: 0;
   padding: 0;
@@ -2143,16 +2158,6 @@ html {
 .dock[data-dock='code-object'] .code-reset-btn {
   min-width: 64px;
   white-space: nowrap;
-}
-.code-select-hint {
-  margin: 0 0 8px;
-  padding: 6px 8px;
-  border: 1px dashed #334153;
-  border-radius: 6px;
-  font-size: 10px;
-  line-height: 1.5;
-  color: #93a6bb;
-  background: rgba(110, 174, 238, .045);
 }
 .code-reset-btn:disabled { opacity: .42; cursor: not-allowed; }
 .code-event-section {
@@ -2285,12 +2290,12 @@ html {
 }
 .code-mt-track .clip-tl-block:hover:not([data-selected='1']) { filter: none; }
 .code-mt-track .clip-tl-key { cursor: ew-resize; }
-.code-mt-tip {
-  margin: 4px 0 0;
-  font-size: 9.5px;
-  line-height: 1.4;
-  color: #6d7887;
+.code-mt-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
+.code-mt-title .help-tip { margin-left: 0; }
 .code-mt-frame {
   margin-top: 6px;
   padding: 6px 7px;

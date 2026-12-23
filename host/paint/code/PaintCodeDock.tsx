@@ -122,36 +122,33 @@ function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
   );
 }
 
-function BindingHints({ proto, code }: { readonly proto: CodeProto; readonly code: PaintCodeState }) {
-  const hints: string[] = [];
+function bindingLines(code: PaintCodeState): string[] {
+  const lines: string[] = [];
   if (code.dragBinding !== null) {
     if ('props' in code.dragBinding) {
       const labels = Object.keys(code.dragBinding.props).map((id) => code.material?.properties[id]?.label ?? id);
-      hints.push(`拖动方块 → 改 ${labels.join(' / ')}`);
+      lines.push(`拖动方块 → 改 ${labels.join(' / ')}`);
     } else {
-      hints.push('拖动 → 素材代码当场计算属性');
+      lines.push('拖动 → 素材代码当场计算属性');
     }
   }
-  if (code.wheelBinding !== null) hints.push('滚轮在实例 bbox 内 → 素材代码当场计算属性；bbox 外滚轮 → 缩放画布视图');
+  if (code.wheelBinding !== null) lines.push('滚轮在实例 bbox 内 → 素材代码当场计算属性；bbox 外滚轮 → 缩放画布视图');
   const click = code.clickBinding;
   if (click !== null) {
     if ('action' in click) {
       const action = code.material?.actions.find((item) => item.id === click.action);
-      hints.push(`点击方块 → 触发「${action?.label ?? click.action}」`);
+      lines.push(`点击方块 → 触发「${action?.label ?? click.action}」`);
     } else {
-      hints.push('点击 → 素材代码当场命中并解析要触发的动作');
+      lines.push('点击 → 素材代码当场命中并解析要触发的动作');
     }
   }
-  if (hints.length === 0) {
-    hints.push('这份素材没有声明拖拽 / 滚轮 / 点击绑定：只能在属性面板里调数值。');
-  }
-  return (
-    <div className="code-hints" data-testid="code-bindings">
-      <p className="note">先点选实例，再在本面板勾选 点击 / 拖拽 / 滚轮 才把对应鼠标事件交给素材；未开启时画布只做选中与 bbox 变换。</p>
-      {hints.map((line) => <p key={line} className="note">{line}</p>)}
-      <p className="note">画布：滚轮缩放 · 空格+左键 / 中键平移 · 双击适配；素材：{proto.kind} · 对象 placement 与自定义包装都保存到 proto.json。</p>
-    </div>
-  );
+  return lines;
+}
+
+function eventsHelp(code: PaintCodeState): string {
+  const lines = bindingLines(code);
+  const body = lines.length > 0 ? lines.join('；') : '这份素材没有声明拖拽 / 滚轮 / 点击绑定：只能在属性面板里调数值';
+  return `先点选实例，再在这里勾选 点击 / 拖拽 / 滚轮 才把对应鼠标事件交给素材；未开启时画布只做选中与 bbox 变换。${body}。`;
 }
 
 interface PropertyDockProps {
@@ -166,23 +163,19 @@ interface PropertyDockProps {
 
 function CodePropertyDock({ proto, code, props, status, legacyPlain, draft, onReset }: PropertyDockProps) {
   const material = code.material;
+  const headerHelp = legacyPlain
+    ? '旧式静态素材：只能静态预览，不写盘。'
+    : (code.selected
+      ? '调当前实例的连续属性；动作关键帧记录这里当前全部属性，属性只在本 dock 编辑。'
+      : '先点击画布中的实例 bbox 选中，再调属性。');
+  const legacyHelp = '这份素材只声明了旧式自绘契约，没有连续属性 / 事件绑定 / 动作包装：本页只能静态预览，拖不动也点不出动作；请切到左侧带控制面的程序化素材（如 cube-pilot）。';
   return (
-    <DockFrame id="code-base" title="属性" summary={proto.kind}>
+    <DockFrame id="code-base" title="属性" summary={proto.kind} help={headerHelp}>
       {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
       {code.notice !== null ? <p className="note bad" data-testid="code-notice">{code.notice}</p> : null}
-      {legacyPlain ? (
-        <>
-          <p className="note" data-testid="code-legacy-note">
-            这份素材只声明了旧式自绘契约，没有连续属性 / 事件绑定 / 动作包装：本页只能静态预览，拖不动也点不出动作；请切到左侧带控制面的程序化素材（如 cube-pilot）。
-          </p>
-          <p className="note">素材：{proto.kind} · 本页只做静态预览，不写盘。</p>
-        </>
-      ) : null}
+      {legacyPlain ? <p className="note" data-testid="code-legacy-note">旧式静态素材：仅静态预览，不写盘。</p> : null}
       {material === null || legacyPlain ? null : (
         <>
-          {!code.selected ? (
-            <p className="note code-select-hint" data-testid="code-base-hint">先点击画布中的实例 bbox 选中，再调属性。</p>
-          ) : null}
           <div data-testid="code-properties">
             {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
             {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} onLive={draft.syncLive} />)}
@@ -198,7 +191,13 @@ function CodePropertyDock({ proto, code, props, status, legacyPlain, draft, onRe
               复位属性与时长
             </button>
           </div>
-          <DockSection title="动作" count={material.actions.length} defaultOpen={false} testId="code-prop-actions">
+          <DockSection
+            title="动作"
+            count={material.actions.length}
+            help="播放按当前时长试播动作；自定义包装可编辑 / 删除。新建与编辑入口在顶部「动作」dock。"
+            defaultOpen={false}
+            testId="code-prop-actions"
+          >
             <PaintCodeActions
               proto={proto}
               code={code}
@@ -207,12 +206,16 @@ function CodePropertyDock({ proto, code, props, status, legacyPlain, draft, onRe
               onDeleted={draft.forget}
             />
           </DockSection>
-          <DockSection title="事件" count={eventCountOf(code)} defaultOpen={false} testId="code-prop-events">
+          <DockSection title="事件" count={eventCountOf(code)} help={eventsHelp(code)} defaultOpen={false} testId="code-prop-events">
             <EventToggles code={code} />
-            <BindingHints proto={proto} code={code} />
           </DockSection>
         </>
       )}
+      <DockSection title="帮助" defaultOpen={false} testId="code-prop-help" className="paint-help">
+        {legacyPlain ? <p className="note">{legacyHelp}</p> : null}
+        <p className="note">画布：滚轮缩放 · 空格+左键 / 中键平移 · 双击适配。</p>
+        <p className="note">素材：{proto.kind} · 对象 placement 与自定义包装都保存到 proto.json。</p>
+      </DockSection>
     </DockFrame>
   );
 }
