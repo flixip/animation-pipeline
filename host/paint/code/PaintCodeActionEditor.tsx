@@ -1,11 +1,13 @@
 // 绘画区自定义动作包装编辑器：包装 = 一组全局关键帧（记录全部连续属性），内嵌单段 block 时间轴真打关键帧。
-// 表单草稿与 reducer 在 paint-code-action-model.ts；这里只接 reducer、预览、试播与保存。
-import { useEffect, useReducer, useRef } from 'react';
+// 表单草稿与 reducer 在 paint-code-action-model.ts / usePaintCodeActionDraft.ts；属性值只在「属性」dock 编辑。
+import { useEffect, useRef } from 'react';
+import type { Dispatch } from 'react';
 import type { CustomActionDef } from '../../../contract/schema/custom-actions.ts';
 import type { Material } from '../../../contract/types.ts';
 import { PaintCodeMiniTimeline } from './PaintCodeMiniTimeline.tsx';
 import { ActionFramePanel, ActionMetaFields, useActionPreview } from './PaintCodeActionEditorParts.tsx';
-import { buildDef, editablePropsOf, initActionEditor, reduceActionEditor } from './paint-code-action-model.ts';
+import { buildDef, editablePropsOf } from './paint-code-action-model.ts';
+import type { ActionEditorAction, ActionEditorState } from './paint-code-action-model.ts';
 import { useDraftPreview } from './useDraftPreview.ts';
 import type { PaintCodeState } from './usePaintCode.ts';
 
@@ -14,16 +16,13 @@ export interface PaintCodeActionEditorProps {
   readonly initial: CustomActionDef | null;
   readonly material: Material;
   readonly code: PaintCodeState;
+  readonly state: ActionEditorState;
+  readonly dispatch: Dispatch<ActionEditorAction>;
   readonly onDone: () => void;
 }
 
-export function PaintCodeActionEditor({ id, initial, material, code, onDone }: PaintCodeActionEditorProps) {
+export function PaintCodeActionEditor({ id, initial, material, code, state, dispatch, onDone }: PaintCodeActionEditorProps) {
   const props = editablePropsOf(material, initial);
-  const [state, dispatch] = useReducer(
-    reduceActionEditor,
-    { initial, material, current: code.props },
-    (arg) => initActionEditor(arg.initial, arg.material, arg.current),
-  );
   const rootRef = useRef<HTMLDivElement | null>(null);
   const preview = useDraftPreview(state, material, dispatch);
   useActionPreview(state, material, code.setProp);
@@ -39,10 +38,6 @@ export function PaintCodeActionEditor({ id, initial, material, code, onDone }: P
 
   return (
     <div ref={rootRef} className="code-editor" data-testid="code-action-editor">
-      <div className="code-editor-title">
-        <span>{initial === null ? '新建包装' : '编辑包装'}</span>
-        <span className="muted">{id}</span>
-      </div>
       <ActionMetaFields state={state} dispatch={dispatch} />
       <PaintCodeMiniTimeline
         name={state.label.trim()}
@@ -51,19 +46,13 @@ export function PaintCodeActionEditor({ id, initial, material, code, onDone }: P
         playhead={state.playhead}
         selectedFrameId={state.selectedFrameId}
         frames={state.frames}
-        props={props}
         onSeek={(t) => { preview.stop(); dispatch({ type: 'seek', t }); }}
         onSelectFrame={(frameId) => { preview.stop(); dispatch({ type: 'selectFrame', frameId }); }}
         onMoveFrame={(frameId, t) => { preview.stop(); dispatch({ type: 'moveFrame', frameId, t }); }}
       />
-      <ActionFramePanel
-        state={state}
-        dispatch={dispatch}
-        props={props}
-        liveProps={code.props}
-        saving={code.saving}
-      />
+      <ActionFramePanel state={state} dispatch={dispatch} liveProps={code.props} saving={code.saving} />
       {state.error === null ? null : <p className="note bad" data-testid="code-editor-error">{state.error}</p>}
+      {code.actionError === null ? null : <p className="note bad" data-testid="code-save-error">{code.actionError}</p>}
       <div className="btns">
         <button
           type="button"

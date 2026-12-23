@@ -63,7 +63,7 @@ function selectionDockOf(paint: PaintState) {
 }
 
 /** 选了什么 / 什么态 / 三个外挂节点（参考图、日志、归点坞）。 */
-function docksBaseProps(paint: PaintState): PaintDocksBase {
+function docksBaseProps(paint: PaintState, layout: PaintDockLayout): PaintDocksBase {
   const { scene, policy, part, layer, skeleton, edit, editSub, skeletonTab, setSkeletonTab, setEditSub, pose, ik, ikOn, setIkChain, clearIk, toggleIk, weight, actions, refs, log, resetPose, selBones, toggleBind, toggleRelBind } = paint;
   const { found, tree, node } = scene;
   return {
@@ -92,7 +92,7 @@ function docksBaseProps(paint: PaintState): PaintDocksBase {
     onBoneLiveEnd: actions.onBoneLiveEnd,
     weightDock: <PaintWeightDock weight={weight} node={node} path={found?.path ?? ''} onBone={actions.onBone} onBoneLive={actions.onBoneLive} onBoneLiveEnd={actions.onBoneLiveEnd} />,
     selectionDock: selectionDockOf(paint),
-    codeDock: found?.proto.engine === 'code' ? <PaintCodeDock proto={found.proto} code={paint.code} /> : null,
+    codeDock: found?.proto.engine === 'code' ? <PaintCodeDock proto={found.proto} code={paint.code} layout={layout} /> : null,
     refDock: <RefDock refs={refs} />,
     logDock: <PaintLogDock entries={log.entries} />,
     layerDock: (
@@ -188,5 +188,5 @@ function docksEditProps(paint: PaintState): PaintDocksEdit {
 }
 
 export function docksPropsOf(paint: PaintState, layout: PaintDockLayout): PaintDocksProps {
-  return { layout, ...docksBaseProps(paint), ...docksEditProps(paint) };
+  return { layout, ...docksBaseProps(paint, layout), ...docksEditProps(paint) };
 }

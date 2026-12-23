@@ -1,11 +1,12 @@
-// 动作包装编辑器的两块表单：顶部元信息（名称 / 时长 / 曲线）与底部选中帧（时间 / 全部属性值 / 删帧 / 打帧）。
+// 动作包装编辑器的两块表单：顶部元信息（名称 / 时长 / 曲线）与底部选中帧（时间 / 删帧 / 打帧）。
+// 属性值只在「属性」dock 编辑；这里的「打关键帧」记录属性 dock 当前全部属性状态。
 import { useEffect, useRef } from 'react';
 import type { Dispatch } from 'react';
 import type { CustomActionEasing } from '../../../contract/schema/custom-actions.ts';
 import type { Material } from '../../../contract/types.ts';
 import { Field } from '../../components/ui/Field.tsx';
-import { formatNum, sampleFrames, shortLabelOf } from './paint-code-action-model.ts';
-import type { ActionEditorAction, ActionEditorState, FrameDraft, PropEntry } from './paint-code-action-model.ts';
+import { formatNum, sampleFrames } from './paint-code-action-model.ts';
+import type { ActionEditorAction, ActionEditorState, FrameDraft } from './paint-code-action-model.ts';
 
 const parseNum = (text: string): number => (text.trim() === '' ? Number.NaN : Number(text));
 
@@ -113,45 +114,14 @@ function FrameTimeRow({ state, frame, dispatch, saving }: FrameRowProps) {
   );
 }
 
-function FrameValueGrid({
-  frame, props, dispatch, saving,
-}: {
-  readonly frame: FrameDraft;
-  readonly props: readonly PropEntry[];
-  readonly dispatch: Dispatch<ActionEditorAction>;
-  readonly saving: boolean;
-}) {
-  return (
-    <div className="code-mt-fields" data-testid="code-mt-values">
-      {props.map(([prop, spec]) => (
-        <label key={prop} className="code-mt-prop" title={spec.label}>
-          <span>{shortLabelOf(spec)}</span>
-          <input
-            type="number"
-            data-testid={`code-key-v-${prop}`}
-            step={spec.step ?? 1}
-            min={spec.min}
-            max={spec.max}
-            disabled={saving}
-            value={frame.values[prop] ?? ''}
-            onChange={(event) => dispatch({ type: 'setFrameValue', frameId: frame.id, prop, v: event.target.value })}
-          />
-          <em>{spec.unit ?? ''}</em>
-        </label>
-      ))}
-    </div>
-  );
-}
-
 export interface ActionFramePanelProps {
   readonly state: ActionEditorState;
   readonly dispatch: Dispatch<ActionEditorAction>;
-  readonly props: readonly PropEntry[];
   readonly liveProps: Readonly<Record<string, number>>;
   readonly saving: boolean;
 }
 
-export function ActionFramePanel({ state, dispatch, props, liveProps, saving }: ActionFramePanelProps) {
+export function ActionFramePanel({ state, dispatch, liveProps, saving }: ActionFramePanelProps) {
   const frame = state.frames.find((item) => item.id === state.selectedFrameId);
   const addAt = Math.round(state.playhead * 100) / 100;
   return (
@@ -168,12 +138,7 @@ export function ActionFramePanel({ state, dispatch, props, liveProps, saving }: 
           ＋ 在 {formatNum(addAt)}s 打关键帧
         </button>
       </div>
-      {frame === undefined ? null : (
-        <>
-          <FrameTimeRow state={state} frame={frame} dispatch={dispatch} saving={saving} />
-          <FrameValueGrid frame={frame} props={props} dispatch={dispatch} saving={saving} />
-        </>
-      )}
+      {frame === undefined ? null : <FrameTimeRow state={state} frame={frame} dispatch={dispatch} saving={saving} />}
     </div>
   );
 }

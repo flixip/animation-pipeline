@@ -1,23 +1,36 @@
-// 绘画区程序化实例的右栏坞：对象 / 属性 / 动作 / 事件四张独立可关的 dock。
-// 面板只认 Material.properties / bindings / actions，不认识具体素材。
+// 绘画区程序化实例的右坞：对象 / 属性 / 创建动作 / 动作 / 事件五张独立可关的浮层 dock。
+// 属性只在「属性」dock 编辑；「创建动作」dock 记录属性 dock 当前状态，不再写第二份属性。
 import type { Prototype } from '../../../contract/schema/prototype.ts';
-import type { PropertySpec } from '../../../contract/types.ts';
+import type { Material, PropertySpec } from '../../../contract/types.ts';
+import { clampPropertyValue, resolvePropertyDefaults } from '../../../runtime/action-wrap.ts';
 import { DockFrame } from '../../components/dock/DockFrame.tsx';
 import { Field } from '../../components/ui/Field.tsx';
 import { NumField } from '../../clip/NumField.tsx';
+import { PaintCodeActionEditor } from './PaintCodeActionEditor.tsx';
 import { PaintCodeActions } from './PaintCodeActions.tsx';
-import { CODE_FRAME_H, CODE_FRAME_W, CODE_OBJECT_FIELDS } from './paint-code-object.ts';
+import { CODE_OBJECT_FIELDS } from './paint-code-object.ts';
 import type { PaintCodeObjectState } from './paint-code-object.ts';
+import { usePaintCodeActionDraft } from './usePaintCodeActionDraft.ts';
+import type { PaintCodeActionDraft } from './usePaintCodeActionDraft.ts';
 import type { PaintCodeState } from './usePaintCode.ts';
 import type { CodePointerEvent } from './usePaintCodeInteraction.ts';
+import type { PaintDockLayout } from '../docks/dock-layout.ts';
 
 type CodeProto = Extract<Prototype, { engine: 'code' }>;
 
-function PropRow({ id, spec, code }: { readonly id: string; readonly spec: PropertySpec; readonly code: PaintCodeState }) {
+interface PropRowProps {
+  readonly id: string;
+  readonly spec: PropertySpec;
+  readonly code: PaintCodeState;
+  readonly onLive: (values: Readonly<Record<string, number>>) => void;
+}
+
+function PropRow({ id, spec, code, onLive }: PropRowProps) {
   const value = code.props[id] ?? spec.default;
-  const set = (next: number): true => {
-    code.setProp(id, next);
-    return true;
+  const live = (next: number): void => {
+    const clamped = clampPropertyValue(spec, next);
+    code.setProp(id, clamped);
+    onLive({ [id]: clamped });
   };
   return (
     <Field label={spec.label}>
@@ -28,8 +41,8 @@ function PropRow({ id, spec, code }: { readonly id: string; readonly spec: Prope
         min={spec.min}
         max={spec.max}
         disabled={!spec.writable || code.playback !== null || !code.selected}
-        onPreview={(next) => code.setProp(id, next)}
-        onCommit={set}
+        onPreview={live}
+        onCommit={(next) => { live(next); return true; }}
       />
     </Field>
   );
@@ -72,12 +85,8 @@ function EventToggles({ code }: { readonly code: PaintCodeState }) {
 }
 
 function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
-  const note = code.selected
-    ? '已选中：拖 bbox 内部移动视窗，拖四角等比缩放，拖上方圆点旋转（Shift 吸附 15°）；点 bbox 外取消选中。placement 写入 proto.json，剪辑区加入该素材时沿用。'
-    : '点击画布中的实例 bbox 选中后：可拖 bbox 移动 / 四角缩放 / 旋转；鼠标事件在「事件」面板开启。placement 保存在 proto.json。';
   return (
     <div data-testid="code-object">
-      <p className="note code-object-note">{note}</p>
       {CODE_OBJECT_FIELDS.map((field) => (
         <Field key={field.id} label={`${field.label}（${field.unit}）`}>
           <NumField
@@ -97,9 +106,6 @@ function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
         </Field>
       ))}
       <div className="code-reset-row">
-        <span className="muted">
-          画幅 {CODE_FRAME_W}×{CODE_FRAME_H} · {code.objectSaving ? '保存中…' : '中心默认 960,540'}
-        </span>
         <button
           type="button"
           className="code-reset-btn"
@@ -107,7 +113,7 @@ function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
           disabled={!code.selected || code.objectSaving}
           onClick={() => { void code.resetObject(); }}
         >
-          复位对象状态
+          复位
         </button>
       </div>
       {code.objectError !== null ? <p className="note bad" data-testid="code-object-error">{code.objectError}</p> : null}
@@ -147,58 +153,128 @@ function BindingHints({ proto, code }: { readonly proto: CodeProto; readonly cod
   );
 }
 
-export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; readonly code: PaintCodeState | null }) {
-  if (code === null) return null;
+interface PropertyDockProps {
+  readonly proto: CodeProto;
+  readonly code: PaintCodeState;
+  readonly props: readonly (readonly [string, PropertySpec])[];
+  readonly status: string | null;
+  readonly legacyPlain: boolean;
+  readonly onLive: (values: Readonly<Record<string, number>>) => void;
+  readonly onReset: () => void;
+}
+
+function CodePropertyDock({ proto, code, props, status, legacyPlain, onLive, onReset }: PropertyDockProps) {
+  return (
+    <DockFrame id="code-base" title="属性" summary={proto.kind}>
+      {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
+      {code.notice !== null ? <p className="note bad" data-testid="code-notice">{code.notice}</p> : null}
+      {legacyPlain ? (
+        <>
+          <p className="note" data-testid="code-legacy-note">
+            这份素材只声明了旧式自绘契约，没有连续属性 / 事件绑定 / 动作包装：本页只能静态预览，拖不动也点不出动作；请切到左侧带控制面的程序化素材（如 cube-pilot）。
+          </p>
+          <p className="note">素材：{proto.kind} · 本页只做静态预览，不写盘。</p>
+        </>
+      ) : null}
+      {code.material === null || legacyPlain ? null : (
+        <>
+          {!code.selected ? (
+            <p className="note code-select-hint" data-testid="code-base-hint">先点击画布中的实例 bbox 选中，再调属性。</p>
+          ) : null}
+          <div data-testid="code-properties">
+            {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
+            {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} onLive={onLive} />)}
+          </div>
+          <div className="code-reset-row">
+            <button
+              type="button"
+              className="code-reset-btn"
+              data-testid="code-reset"
+              disabled={!code.selected || code.playback !== null}
+              onClick={onReset}
+            >
+              复位属性与时长
+            </button>
+          </div>
+        </>
+      )}
+    </DockFrame>
+  );
+}
+
+interface CreateDockProps {
+  readonly material: Material | null;
+  readonly code: PaintCodeState;
+  readonly draft: PaintCodeActionDraft;
+}
+
+function CodeCreateDock({ material, code, draft }: CreateDockProps) {
+  const editing = draft.editing;
+  const state = draft.state;
+  if (material === null || editing === null || state === null) return null;
+  return (
+    <DockFrame id="code-create" title={draft.title} summary={editing.id}>
+      {draft.open ? (
+        <PaintCodeActionEditor
+          key={`${editing.id}:${editing.initial === null ? 'new' : 'edit'}`}
+          id={editing.id}
+          initial={editing.initial}
+          material={material}
+          code={code}
+          state={state}
+          dispatch={draft.dispatch}
+          onDone={draft.close}
+        />
+      ) : null}
+    </DockFrame>
+  );
+}
+
+interface BodyProps {
+  readonly proto: CodeProto;
+  readonly code: PaintCodeState;
+  readonly layout: PaintDockLayout;
+}
+
+function PaintCodeDockBody({ proto, code, layout }: BodyProps) {
   const material = code.material;
+  const draft = usePaintCodeActionDraft(proto, material, code, layout);
   const props = material === null
     ? []
     : Object.entries(material.properties).filter(([, spec]) => spec.exposed);
   const actions = material?.actions ?? [];
   const legacyPlain = material !== null && props.length === 0 && actions.length === 0 && material.bindings.length === 0;
   const status = code.loadError ?? (material === null ? `正在加载 ${proto.file} …` : null);
+  const resetProps = (): void => {
+    code.resetProps();
+    if (material !== null) draft.syncLive(resolvePropertyDefaults(material.properties));
+  };
   return (
     <>
       <DockFrame id="code-object" title="对象">
         <ObjectStateDock code={code} />
       </DockFrame>
-      <DockFrame id="code-base" title="属性" summary={proto.kind}>
-        {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
-        {code.notice !== null ? <p className="note bad" data-testid="code-notice">{code.notice}</p> : null}
-        {legacyPlain ? (
-          <>
-            <p className="note" data-testid="code-legacy-note">
-              这份素材只声明了旧式自绘契约，没有连续属性 / 事件绑定 / 动作包装：本页只能静态预览，拖不动也点不出动作；请切到左侧带控制面的程序化素材（如 cube-pilot）。
-            </p>
-            <p className="note">素材：{proto.kind} · 本页只做静态预览，不写盘。</p>
-          </>
-        ) : null}
-        {material === null || legacyPlain ? null : (
-          <>
-            {!code.selected ? (
-              <p className="note code-select-hint" data-testid="code-base-hint">先点击画布中的实例 bbox 选中，再调属性。</p>
-            ) : null}
-            <div data-testid="code-properties">
-              {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
-              {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} />)}
-            </div>
-            <div className="code-reset-row">
-              <button
-                type="button"
-                className="code-reset-btn"
-                data-testid="code-reset"
-                disabled={!code.selected || code.playback !== null}
-                onClick={code.resetProps}
-              >
-                复位属性与时长
-              </button>
-            </div>
-          </>
-        )}
-      </DockFrame>
+      <CodePropertyDock
+        proto={proto}
+        code={code}
+        props={props}
+        status={status}
+        legacyPlain={legacyPlain}
+        onLive={draft.syncLive}
+        onReset={resetProps}
+      />
+      <CodeCreateDock material={material} code={code} draft={draft} />
       {material !== null && !legacyPlain ? (
         <>
           <DockFrame id="code-actions" title="动作">
-            <PaintCodeActions proto={proto} code={code} material={material} />
+            <PaintCodeActions
+              proto={proto}
+              code={code}
+              material={material}
+              onNew={draft.openNew}
+              onEdit={draft.openEdit}
+              onDeleted={draft.forget}
+            />
           </DockFrame>
           <DockFrame id="code-events" title="事件">
             <EventToggles code={code} />
@@ -208,4 +284,13 @@ export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; read
       ) : null}
     </>
   );
+}
+
+export function PaintCodeDock({ proto, code, layout }: {
+  readonly proto: CodeProto;
+  readonly code: PaintCodeState | null;
+  readonly layout: PaintDockLayout;
+}) {
+  if (code === null) return null;
+  return <PaintCodeDockBody proto={proto} code={code} layout={layout} />;
 }

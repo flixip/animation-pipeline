@@ -1734,50 +1734,28 @@ html {
   border-color: #4b7bab;
 }
 
-/* 13) 程序化实例右栏（2026-12-23 用户纠正「没占满右边」「要给文字让路」）：
-       code 素材的右坞不再浮在画布上压住图，改为占满右侧的独立侧栏（flex 子项，画布自动让出宽度，
-       图在剩余画布里居中=位移让路）；面板头标题左、素材名右对齐，动作行改为卡片式紧凑布局。 */
+/* 13) 程序化实例 dock（2026-12-23 用户纠正「做成 dock 挂在右上角」）：
+      浮层卡片列贴右上、画布不再缩窄；对象 ↔ 属性互斥；顶部新增「创建」开关，
+      点开独立「创建动作」dock，与属性 dock 可同屏，属性只在属性 dock 一处编辑。 */
 .wrap.studio .docks[data-mode='code'] {
-  position: static;
-  flex: none;
-  align-self: stretch;
-  box-sizing: border-box;
-  width: 320px;
-  height: 100%;
-  top: auto;
-  right: auto;
-  bottom: auto;
-  gap: 0;
-  border-left: 1px solid #242b35;
-  background: #171b22;
-  box-shadow: -8px 0 22px rgba(0, 0, 0, .16);
-  overflow-y: auto;
-  z-index: 4;
-  pointer-events: auto;
+  top: var(--paint-docks-top, 47px);
+  right: 14px;
+  bottom: 38px;
+  gap: 8px;
+  pointer-events: none;
 }
 .wrap.studio .docks[data-mode='code']:not(:has(> .dock:not([hidden]))) {
   display: none;
 }
-.wrap.studio .docks[data-mode='code'] .dock {
-  flex: none;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  overflow: visible;
-}
-.wrap.studio .docks[data-mode='code'] .dock:not([hidden]) + .dock:not([hidden]) {
-  border-top: 1px solid #242b35;
-}
 .wrap.studio .docks[data-mode='code'] .dock-head {
-  height: 34px;
-  box-sizing: border-box;
-  padding: 0 8px 0 14px;
-  background: #1b2029;
+  padding: 5px 6px 5px 12px;
 }
 .wrap.studio .docks[data-mode='code'] .dock-head > span:first-child {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   letter-spacing: .08em;
+}
+.wrap.studio .docks[data-mode='code'] .dock-head > span:first-child:has(+ .muted) {
+  flex: 0 0 auto;
 }
 .wrap.studio .docks[data-mode='code'] .dock-head > span.muted {
   flex: 1;
@@ -1792,7 +1770,7 @@ html {
   color: #6d7887;
 }
 .wrap.studio .docks[data-mode='code'] .dock-body {
-  padding: 12px 14px 18px;
+  padding: 10px 12px 12px;
 }
 .wrap.studio .docks[data-mode='code'] #code-properties {
   padding-bottom: 0;
@@ -2011,11 +1989,10 @@ html {
   color: #6d7887;
 }
 .code-editor {
-  margin: 8px 0;
-  padding: 8px 9px;
-  border: 1px solid #2c3644;
-  border-radius: 7px;
-  background: #141922;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .code-editor-title {
   display: flex;
@@ -2108,22 +2085,13 @@ html {
   margin-top: 7px;
 }
 
-/* 13.1) 对象状态 dock + 动作包装内嵌单段 block 时间轴（2026-12-23） */
-.code-object-note {
-  margin: 0 0 8px;
-  font-size: 10px;
-  line-height: 1.55;
-  color: #7f8b9a;
+/* 13.1) 对象 dock + 创建动作 dock 的单段 block 时间轴（2026-12-23） */
+.dock[data-dock='code-object'] .code-reset-row {
+  justify-content: flex-end;
 }
-#code-object .code-reset-row {
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-#code-object .muted {
-  font-size: 9.5px;
-  color: #6d7887;
+.dock[data-dock='code-object'] .code-reset-btn {
+  min-width: 64px;
+  white-space: nowrap;
 }
 .code-select-hint {
   margin: 0 0 8px;
@@ -2332,48 +2300,6 @@ html {
   font-size: 10px;
 }
 .code-mt-field em {
-  color: #6d7887;
-  font-size: 9px;
-  font-style: normal;
-}
-.code-mt-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 5px 6px;
-  margin-top: 6px;
-}
-.code-mt-prop {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  color: #7f8b9a;
-  font-size: 9.5px;
-}
-.code-mt-prop > span {
-  flex: none;
-  width: 38px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #b9c7d8;
-}
-.code-mt-prop input[type='number'] {
-  flex: 1 1 0;
-  width: 0;
-  min-width: 0;
-  box-sizing: border-box;
-  height: 22px;
-  padding: 0 3px;
-  border: 1px solid #374252;
-  border-radius: 4px;
-  background: #11141a;
-  color: #dfe5ec;
-  font: inherit;
-  font-size: 10px;
-}
-.code-mt-prop em {
-  flex: none;
   color: #6d7887;
   font-size: 9px;
   font-style: normal;

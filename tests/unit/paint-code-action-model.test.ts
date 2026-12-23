@@ -113,6 +113,21 @@ describe('绘画区动作模型 · 全局帧快照', () => {
     expect(state.frames[1]!.values.pitch).toBe('-20');
   });
 
+  it('选中帧时属性面板改值同步回该帧；播放头离开后 syncLive 不改帧', () => {
+    let state = threeFrameState();
+    const tick = state.previewTick;
+    const synced = edit(state, { type: 'syncLive', values: { yaw: 88, pitch: -10, extra: 9 } });
+    expect(synced.frames[1]!.values.yaw).toBe('88');
+    expect(synced.frames[1]!.values.pitch).toBe('-10');
+    expect(synced.frames[0]!.values.yaw).toBe('0');
+    expect('extra' in synced.frames[1]!.values).toBe(false);
+    expect(synced.previewTick).toBe(tick);
+    state = edit(state, { type: 'seek', t: 0.3 });
+    const away = edit(state, { type: 'syncLive', values: { yaw: 5 } });
+    expect(away).toBe(state);
+    expect(away.frames[1]!.values.yaw).toBe('100');
+  });
+
   it('改时长按比例缩放全部帧时间，非法或非正输入不生效', () => {
     let state = threeFrameState();
     state = edit(state, { type: 'dur', text: '2' });

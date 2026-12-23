@@ -33,6 +33,7 @@ export type ActionEditorAction =
   | { type: 'moveFrame'; frameId: string; t: number }
   | { type: 'addFrame'; t: number; live: Readonly<Record<string, number>> }
   | { type: 'setFrameValue'; frameId: string; prop: string; v: string }
+  | { type: 'syncLive'; values: Readonly<Record<string, number>> }
   | { type: 'deleteFrame'; frameId: string }
   | { type: 'error'; message: string | null };
 
@@ -165,7 +166,7 @@ export function initActionEditor(
   return {
     label: initial?.label ?? '', dur, durText: formatNum(dur),
     easing: initial?.easing ?? 'linear', frames, selectedFrameId: frames[0]?.id ?? null,
-    playhead: frames[0]?.t ?? 0, previewTick: 0, error: null,
+    playhead: frames[0]?.t ?? 0, previewTick: 1, error: null,
   };
 }
 
@@ -217,7 +218,7 @@ function reduceAddFrame(state: ActionEditorState, t: number, live: Readonly<Reco
   const at = roundT(Math.min(state.dur, Math.max(0, t)));
   const existing = state.frames.find((frame) => Math.abs(frame.t - at) < 0.01);
   if (existing !== undefined) {
-    return { ...state, selectedFrameId: existing.id, playhead: existing.t, error: `${formatNum(at)}s 已有帧，直接选中它修改即可` };
+    return { ...state, selectedFrameId: existing.id, playhead: existing.t, error: `${formatNum(at)}s 已有帧，选它后在属性面板改即可` };
   }
   const propIds = Object.keys(state.frames[0]?.values ?? {});
   if (propIds.length === 0) return { ...state, error: '没有可写的连续属性' };
@@ -262,6 +263,24 @@ function reduceDur(state: ActionEditorState, text: string): ActionEditorState {
   return withFrames(state, frames, { durText: text, dur: next, playhead: Math.min(state.playhead, next) });
 }
 
+function reduceSyncLive(state: ActionEditorState, values: Readonly<Record<string, number>>): ActionEditorState {
+  const frame = state.frames.find((item) => item.id === state.selectedFrameId);
+  if (frame === undefined || Math.abs(frame.t - state.playhead) > 1e-6) return state;
+  const next: Record<string, string> = { ...frame.values };
+  let changed = false;
+  for (const prop of Object.keys(next)) {
+    const value = values[prop];
+    if (value === undefined || !Number.isFinite(value)) continue;
+    const text = formatNum(value);
+    if (next[prop] === text) continue;
+    next[prop] = text;
+    changed = true;
+  }
+  if (!changed) return state;
+  const frames = state.frames.map((item) => (item.id === frame.id ? { ...item, values: next } : item));
+  return { ...state, frames, error: null };
+}
+
 export function reduceActionEditor(state: ActionEditorState, action: ActionEditorAction): ActionEditorState {
   switch (action.type) {
     case 'label': return { ...state, label: action.value, error: null };
@@ -281,6 +300,7 @@ export function reduceActionEditor(state: ActionEditorState, action: ActionEdito
       );
       return withFrames(state, frames);
     }
+    case 'syncLive': return reduceSyncLive(state, action.values);
     case 'deleteFrame': return reduceDeleteFrame(state);
     case 'error': return { ...state, error: action.message };
   }

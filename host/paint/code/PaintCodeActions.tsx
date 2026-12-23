@@ -1,27 +1,14 @@
 // 绘画区右栏「动作」分区：固有动作只读试播；自定义包装可试播、编辑、删除、新建。
+// 新建 / 编辑都交给独立的「创建动作」dock，这里只列表与入口。
 import { useState } from 'react';
-import type { CustomActionDef } from '../../../contract/schema/custom-actions.ts';
 import type { Prototype } from '../../../contract/schema/prototype.ts';
 import type { ActionParams, ActionParamValue, ActionWrap, Material } from '../../../contract/types.ts';
 import { resolveActionParams } from '../../../runtime/action-wrap.ts';
 import { ActionParamFields } from '../../components/ui/ActionParamFields.tsx';
 import { NumField } from '../../clip/NumField.tsx';
-import { PaintCodeActionEditor } from './PaintCodeActionEditor.tsx';
 import type { PaintCodeState } from './usePaintCode.ts';
 
 type CodeProto = Extract<Prototype, { engine: 'code' }>;
-
-interface EditingState {
-  readonly id: string;
-  readonly def: CustomActionDef | null;
-}
-
-function nextCustomId(actions: readonly ActionWrap[]): string {
-  const used = new Set(actions.map((action) => action.id));
-  let n = 1;
-  while (used.has(`custom-${n}`)) n += 1;
-  return `custom-${n}`;
-}
 
 interface ActionRowProps {
   readonly action: ActionWrap;
@@ -89,37 +76,22 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
   );
 }
 
-export function PaintCodeActions({
-  proto,
-  code,
-  material,
-}: {
+export interface PaintCodeActionsProps {
   readonly proto: CodeProto;
   readonly code: PaintCodeState;
   readonly material: Material;
-}) {
+  readonly onNew: () => void;
+  readonly onEdit: (action: ActionWrap) => void;
+  readonly onDeleted: (id: string) => void;
+}
+
+export function PaintCodeActions({ proto, code, material, onNew, onEdit, onDeleted }: PaintCodeActionsProps) {
   const actions = material.actions;
   const customDefs = proto.customActions ?? [];
   const customIds = new Set(customDefs.map((item) => item.id));
-  const [editing, setEditing] = useState<EditingState | null>(null);
-
-  const openNew = (): void => {
-    code.clearActionError();
-    setEditing({ id: nextCustomId(actions), def: null });
-  };
-  const openEdit = (action: ActionWrap): void => {
-    const def = customDefs.find((item) => item.id === action.id);
-    if (def === undefined) return;
-    code.clearActionError();
-    setEditing({ id: def.id, def });
-  };
-  const closeEditor = (): void => {
-    code.clearActionError();
-    setEditing(null);
-  };
   const remove = async (id: string): Promise<void> => {
     code.clearActionError();
-    if (editing?.id === id) setEditing(null);
+    onDeleted(id);
     await code.deleteCustomAction(id);
   };
 
@@ -132,7 +104,7 @@ export function PaintCodeActions({
           className="code-new-action"
           data-testid="code-new-action"
           disabled={code.saving || code.playback !== null}
-          onClick={openNew}
+          onClick={onNew}
         >
           ＋ 新建包装
         </button>
@@ -144,21 +116,11 @@ export function PaintCodeActions({
           action={action}
           code={code}
           custom={customIds.has(action.id)}
-          onEdit={() => openEdit(action)}
+          onEdit={() => onEdit(action)}
           onDelete={() => void remove(action.id)}
         />
       ))}
       {code.actionError === null ? null : <p className="note bad" data-testid="code-action-error">{code.actionError}</p>}
-      {editing === null ? null : (
-        <PaintCodeActionEditor
-          key={`${editing.id}:${editing.def === null ? 'new' : 'edit'}`}
-          id={editing.id}
-          initial={editing.def}
-          material={material}
-          code={code}
-          onDone={closeEditor}
-        />
-      )}
       {code.playback === null ? null : (
         <div className="row" data-testid="code-play-progress">
           <span>进度</span>

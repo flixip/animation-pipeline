@@ -3,8 +3,7 @@
 import { useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { TICK_CANDIDATES, ticksOf } from '../../clip/clip-scale.ts';
-import { shortLabelOf } from './paint-code-action-model.ts';
-import type { FrameDraft, PropEntry } from './paint-code-action-model.ts';
+import type { FrameDraft } from './paint-code-action-model.ts';
 
 interface Props {
   readonly name: string;
@@ -13,7 +12,6 @@ interface Props {
   readonly playhead: number;
   readonly selectedFrameId: string | null;
   readonly frames: readonly FrameDraft[];
-  readonly props: readonly PropEntry[];
   readonly onSeek: (t: number) => void;
   readonly onSelectFrame: (frameId: string) => void;
   readonly onMoveFrame: (frameId: string, t: number) => void;
@@ -32,12 +30,9 @@ function tickStepForDuration(dur: number): number {
   return step ?? Math.max(1, Math.ceil(dur / 3));
 }
 
-function frameTitle(frame: FrameDraft, props: readonly PropEntry[]): string {
-  const values = props.map(([id, spec]) => {
-    const unit = spec.unit === undefined ? '' : ` ${spec.unit}`;
-    return `${shortLabelOf(spec)} ${frame.values[id] ?? '-'}${unit}`;
-  });
-  return `${timeText(frame.t)}s · ${values.join(' / ')}（拖动改时间）`;
+// 动作 dock 不显示属性值：菱形只标时间，属性状态看「属性」dock。
+function frameTitle(frame: FrameDraft): string {
+  return `${timeText(frame.t)}s（拖动改时间）`;
 }
 
 interface KeyProps {
@@ -45,13 +40,12 @@ interface KeyProps {
   readonly index: number;
   readonly dur: number;
   readonly selected: boolean;
-  readonly props: readonly PropEntry[];
   readonly rootRef: RefObject<HTMLDivElement | null>;
   readonly onSelectFrame: (frameId: string) => void;
   readonly onMoveFrame: (frameId: string, t: number) => void;
 }
 
-function FrameKey({ frame, index, dur, selected, props, rootRef, onSelectFrame, onMoveFrame }: KeyProps) {
+function FrameKey({ frame, index, dur, selected, rootRef, onSelectFrame, onMoveFrame }: KeyProps) {
   const draggingRef = useRef(false);
   return (
     <button
@@ -63,7 +57,7 @@ function FrameKey({ frame, index, dur, selected, props, rootRef, onSelectFrame, 
       data-key-t={frame.t}
       data-key-selected={selected ? '1' : '0'}
       style={{ left: `${pct(frame.t, dur)}%` }}
-      title={frameTitle(frame, props)}
+      title={frameTitle(frame)}
       aria-label={`关键帧 ${timeText(frame.t)} 秒`}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -88,13 +82,12 @@ interface BlockProps {
   readonly dur: number;
   readonly frames: readonly FrameDraft[];
   readonly selectedFrameId: string | null;
-  readonly props: readonly PropEntry[];
   readonly rootRef: RefObject<HTMLDivElement | null>;
   readonly onSelectFrame: (frameId: string) => void;
   readonly onMoveFrame: (frameId: string, t: number) => void;
 }
 
-function MiniBlock({ name, dur, frames, selectedFrameId, props, rootRef, onSelectFrame, onMoveFrame }: BlockProps) {
+function MiniBlock({ name, dur, frames, selectedFrameId, rootRef, onSelectFrame, onMoveFrame }: BlockProps) {
   const first = frames[0];
   const last = frames[frames.length - 1];
   return (
@@ -114,7 +107,6 @@ function MiniBlock({ name, dur, frames, selectedFrameId, props, rootRef, onSelec
               index={index}
               dur={dur}
               selected={frame.id === selectedFrameId}
-              props={props}
               rootRef={rootRef}
               onSelectFrame={onSelectFrame}
               onMoveFrame={onMoveFrame}
@@ -143,7 +135,7 @@ function MiniBlock({ name, dur, frames, selectedFrameId, props, rootRef, onSelec
 }
 
 export function PaintCodeMiniTimeline({
-  name, dur, fps, playhead, selectedFrameId, frames, props, onSeek, onSelectFrame, onMoveFrame,
+  name, dur, fps, playhead, selectedFrameId, frames, onSeek, onSelectFrame, onMoveFrame,
 }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const seekingRef = useRef(false);
@@ -201,7 +193,6 @@ export function PaintCodeMiniTimeline({
           dur={dur}
           frames={frames}
           selectedFrameId={selectedFrameId}
-          props={props}
           rootRef={rootRef}
           onSelectFrame={onSelectFrame}
           onMoveFrame={onMoveFrame}
@@ -215,7 +206,7 @@ export function PaintCodeMiniTimeline({
           <span className="clip-tl-playhead-hit" data-testid="code-mt-playhead-hit" />
         </div>
       </div>
-      <p className="note code-mt-tip">点刻度 / 拖时针定位（方向键逐帧），拖菱形改时间；选中帧后在下方改全部属性值 / 删帧。</p>
+      <p className="note code-mt-tip">点刻度 / 拖时针定位，拖菱形改时间；属性在「属性」dock 调，选中帧时改值即更新该帧，点「打关键帧」记录当前全部属性。</p>
     </div>
   );
 }

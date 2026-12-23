@@ -35,7 +35,8 @@ export type PaintDockId =
   | 'code-base'
   | 'code-object'
   | 'code-actions'
-  | 'code-events';
+  | 'code-events'
+  | 'code-create';
 
 /** 与 draw 的 `DOCK_DEF[id].group` 一一对应；不在表里的 = 不互斥。 */
 const TOOL_GROUP: ReadonlySet<PaintDockId> = new Set<PaintDockId>([
@@ -86,12 +87,13 @@ export const CLIP_DOCK_MENU: readonly { readonly id: PaintDockId; readonly label
   { id: 'camera', label: '摄像机' },
 ];
 
-/** 程序化实例专用坞：对象（视窗）/ 属性（连续属性）/ 动作 / 事件（鼠标事件与绑定提示），各自独立可关。 */
+/** 程序化实例专用坞：对象（视窗）/ 属性（连续属性）/ 动作 / 事件 / 创建动作（独立草稿 dock）。 */
 export const CODE_DOCK_MENU: readonly { readonly id: PaintDockId; readonly label: string }[] = [
   { id: 'code-object', label: '对象' },
   { id: 'code-base', label: '属性' },
   { id: 'code-actions', label: '动作' },
   { id: 'code-events', label: '事件' },
+  { id: 'code-create', label: '创建' },
 ];
 export const CODE_DOCK_IDS: readonly PaintDockId[] = CODE_DOCK_MENU.map((item) => item.id);
 
@@ -99,10 +101,13 @@ export const CODE_DOCK_IDS: readonly PaintDockId[] = CODE_DOCK_MENU.map((item) =
  *  由 setMode 把「实例属性」打开；「显示 / 视图」也要从菜单手动打开。 */
 const INITIAL: readonly PaintDockId[] = ['shape'];
 
-/** shape ↔ selection：一个是单块属性，一个是多选替换坞，不能并排挂着。 */
+/** shape ↔ selection：一个是单块属性，一个是多选替换坞，不能并排挂着。
+ *  程序化实例里「对象」与「属性」同理：对象改视窗 placement，属性改连续属性 / 动作状态，互斥显示。 */
 function closePair(id: PaintDockId, prev: readonly PaintDockId[]): readonly PaintDockId[] {
   if (id === 'shape') return prev.filter((item) => item !== 'selection');
   if (id === 'selection') return prev.filter((item) => item !== 'shape');
+  if (id === 'code-object') return prev.filter((item) => item !== 'code-base');
+  if (id === 'code-base') return prev.filter((item) => item !== 'code-object');
   return prev;
 }
 
