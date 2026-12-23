@@ -5,7 +5,7 @@
 //
 // 平台完全不知道素材内部是什么（3D 方块、粒子、图表…），只认 Material 契约。
 import type { ClipInstance } from '../../contract/schema/clip-core.ts';
-import type { Box, InstanceView, Material, Raster } from '../../contract/types.ts';
+import type { ActionParams, Box, InstanceView, Material, Raster } from '../../contract/types.ts';
 import { world } from '../../contract/types.ts';
 
 /** 没写 measure 的 code 素材默认给的局部布局盒（200×200）。 */
@@ -19,6 +19,7 @@ export interface CodeViewOptions {
   readonly alpha?: number;
   readonly time?: number;
   readonly props?: Readonly<Record<string, number>>;
+  readonly state?: ActionParams;
 }
 
 export function codeViewOf(
@@ -44,6 +45,7 @@ export function codeViewOf(
     spec: instance.spec ?? {},
     time: options.time ?? 0,
     props: options.props ?? instance.props ?? {},
+    state: options.state ?? {},
   };
 }
 
@@ -71,6 +73,7 @@ export function drawCodeMaterial(
     readonly alpha: number;
     readonly time: number;
     readonly props?: Readonly<Record<string, number>>;
+    readonly state?: ActionParams;
   },
 ): void {
   const view = codeViewOf(instance, protoKind, { box, ...placement });

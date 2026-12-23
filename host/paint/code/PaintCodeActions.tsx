@@ -2,7 +2,9 @@
 import { useState } from 'react';
 import type { CustomActionDef } from '../../../contract/schema/custom-actions.ts';
 import type { Prototype } from '../../../contract/schema/prototype.ts';
-import type { ActionWrap, Material } from '../../../contract/types.ts';
+import type { ActionParams, ActionParamValue, ActionWrap, Material } from '../../../contract/types.ts';
+import { resolveActionParams } from '../../../runtime/action-wrap.ts';
+import { ActionParamFields } from '../../components/ui/ActionParamFields.tsx';
 import { NumField } from '../../clip/NumField.tsx';
 import { PaintCodeActionEditor } from './PaintCodeActionEditor.tsx';
 import type { PaintCodeState } from './usePaintCode.ts';
@@ -32,9 +34,13 @@ interface ActionRowProps {
 function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
   const dur = code.durations[action.id] ?? action.dur;
   const active = code.playback?.actionId === action.id;
+  const [params, setParams] = useState<ActionParams>(() => resolveActionParams(action));
   const setDur = (next: number): true => {
     code.setActionDur(action.id, next);
     return true;
+  };
+  const setParam = (id: string, value: ActionParamValue): void => {
+    setParams((prev) => ({ ...prev, [id]: value }));
   };
   const busy = code.playback !== null || code.saving;
   return (
@@ -44,9 +50,9 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
           type="button"
           data-testid={`code-play-${action.id}`}
           title={active ? '重新从头播放这个动作' : '按当前 dur 烘焙并试播这个动作'}
-          onClick={() => code.trigger(action.id)}
+          onClick={() => code.trigger(action.id, params)}
         >
-          {active ? `播放中 · ${action.label}` : `播放 · ${action.label}`}
+          {active ? `播放中 · ${code.playback?.label ?? action.label}` : `播放 · ${action.label}`}
         </button>
         <NumField
           testId={`code-dur-${action.id}`}
@@ -58,6 +64,13 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
           onCommit={setDur}
         />
       </div>
+      <ActionParamFields
+        action={action}
+        values={params}
+        onChange={setParam}
+        disabled={busy}
+        testIdPrefix="code-param"
+      />
       <div className="row muted" data-testid={`code-frames-${action.id}`}>
         <span>{custom ? '自定义 · ' : ''}{action.lockDur ? '锁定时长' : '可调时长'}</span>
         <b>{code.frameCountOf(action.id)} 帧 @{code.fps}fps</b>

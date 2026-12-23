@@ -15,8 +15,8 @@ import type {
   CoreTrack,
   TrackKey,
 } from '../../contract/schema/clip-core.ts';
-import type { ActionBake, ActionWrap } from '../../contract/types.ts';
-import { bakeAction } from '../../runtime/action-wrap.ts';
+import type { ActionBake, ActionParams, ActionWrap } from '../../contract/types.ts';
+import { actionLabelWithParams, bakeAction, resolveActionParams } from '../../runtime/action-wrap.ts';
 import { evaluateInstanceProps } from '../../runtime/core-eval.ts';
 import { CoreEditError, MIN_DUR, T_EPS, finite, round4 } from './core-errors.ts';
 import { addFrameLock, isFramePairLocked, migrateActionLocks } from './core-frame-locks.ts';
@@ -140,9 +140,15 @@ const addBaked = (
   return current;
 };
 
-const bakeWrap = (action: ActionWrap, base: Readonly<Record<string, number>>, fps: number, dur: number): ActionBake => {
+const bakeWrap = (
+  action: ActionWrap,
+  base: Readonly<Record<string, number>>,
+  fps: number,
+  dur: number,
+  params: ActionParams,
+): ActionBake => {
   try {
-    return bakeAction(action, base, fps, dur);
+    return bakeAction(action, base, fps, dur, params);
   } catch (error) {
     throw new CoreEditError(error instanceof Error ? error.message : String(error));
   }
@@ -189,9 +195,16 @@ export function bakeCoreAction(
   fps: number,
   dur: number,
   defaults?: Readonly<Record<string, number>>,
+  params?: ActionParams,
 ): ClipCore {
   const instance = migrateActionLocks(findInstance(input, instanceId));
   const start = checkedLocalT(instance, localT);
+  let resolved: ActionParams;
+  try {
+    resolved = resolveActionParams(action, params);
+  } catch (error) {
+    throw new CoreEditError(error instanceof Error ? error.message : String(error));
+  }
   finite(dur, `动作「${action.id}」时长`);
   if (!(dur > 0)) throw new CoreEditError(`动作「${action.id}」时长必须大于 0`);
   const blocks = instance.actionBlocks ?? [];
@@ -218,14 +231,15 @@ export function bakeCoreAction(
   }
   const end = round4(start + blockDur);
   const base = snapshotBase({ ...(defaults ?? {}), ...evaluateInstanceProps(instance, start) });
-  const bake = bakeWrap(action, base, fps, blockDur);
+  const bake = bakeWrap(action, base, fps, blockDur, resolved);
   assertNoOverlap(blocks, existing?.id, start, blockDur, action.writes);
   const block: CoreActionBlock = {
     id: existing?.id ?? nextBlockId(blocks),
     actionId: action.id,
-    label: action.label,
+    label: actionLabelWithParams(action, resolved),
     at: start,
     dur: blockDur,
+    ...(action.params === undefined ? {} : { params: { ...resolved } }),
     writes: [...action.writes],
   };
   const ranges: (readonly [number, number])[] = existing === undefined

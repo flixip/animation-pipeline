@@ -17,6 +17,10 @@ export const CoreActionBlockSchema = z
     at: SecsSchema,
     dur: DurationSchema,
     lockDur: z.boolean().optional(),
+    /** 解析后的动作参数（带参动作必有；无参动作不写）。同时作为该时刻之后的离散边界状态。 */
+    params: z
+      .record(z.string().min(1, '参数 id 不能为空'), z.union([z.string(), z.number().finite(), z.boolean()]))
+      .optional(),
     writes: z.array(z.string().min(1, '属性 id 不能为空')).min(1, '动作块至少要写一个属性'),
     /** 旧数据兼容字段：不再读取，新数据不写。 */
     base: z.record(z.string().min(1, '属性 id 不能为空'), z.number().finite()).optional(),

@@ -12,6 +12,7 @@
 // 程序化素材的 `draw` 可以读实例局部秒 `ctx.time`（素材内部氛围动画）与 `ctx.props`（平台求值的连续属性）；
 // 实例的基础变换 / 骨架姿态 / 属性轨道仍由剪辑区求值，素材只负责自身内部表现。
 import type {
+  ActionParams,
   ActionWrap,
   Box,
   Material,
@@ -38,6 +39,8 @@ import {
 export interface CodeDrawContext {
   readonly time: number;
   readonly props: Readonly<Record<string, number>>;
+  /** 当前边界状态（最近生效动作块的参数；无参数动作不产生状态）。 */
+  readonly state: ActionParams;
 }
 
 /** 一份 `code.js` 的默认导出。`spec` 是构造参数默认值；控制面走 properties / bindings / actions。 */
@@ -314,6 +317,7 @@ export function createCode(proto: Extract<Prototype, { engine: 'code' }>, module
       exported.draw(raster, local, spec, {
         time: view.time ?? 0,
         props: resolvePropertyDefaults(properties, view.props),
+        state: view.state ?? {},
       });
       raster.restore();
     },

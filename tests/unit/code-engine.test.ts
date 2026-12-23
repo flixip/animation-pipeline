@@ -196,7 +196,9 @@ describe('控制面 · 坏 properties / bindings / actions 停在加载期', () 
   it('绑定只许引用已声明、可写、连续的属性；事件形状错误拒', () => {
     expect(() => createCode(codeProto(), withControls({ bindings: [{ event: 'drag', props: { nope: { scale: 1 } } }] }))).toThrow(/未声明/);
     expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'drag', props: { static: { scale: 1 } } }] }))).toThrow(/只读/);
-    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'wheel', props: { yaw: { scale: 1 } } }] }))).toThrow(/drag \/ click/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'wheel', props: { yaw: { scale: 1 } } }] }))).toThrow(/不能写 props/);
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'wheel', apply: () => ({ yaw: 1 }) }] }))).not.toThrow();
+    expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'click', resolve: () => ({ action: 'turn' }) }], actions: [turn] }))).not.toThrow();
     expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'click', action: 'turn' }], actions: [turn] }))).not.toThrow();
     expect(() => createCode(codeProto(), withControls({ properties: props, bindings: [{ event: 'click' }] }))).toThrow(/action id/);
   });

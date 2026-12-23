@@ -6,6 +6,7 @@
 //   3. 渐入/渐出只改 alpha，不影响姿态；
 //   4. 基础变换与骨姿态保持两个独立字段返回，由渲染层按固定顺序合成
 //      （世界矩阵 = 基础变换矩阵 × 骨姿态矩阵），不在求值里提前揉成一份坐标。
+import type { ActionParams } from '../contract/types.ts';
 import type { ClipCore, ClipInstance, CoreTrack, CoreTransform } from '../contract/schema/clip-core.ts';
 import type { TrackKey } from '../contract/schema/clip-core.ts';
 import { sampleKeyed } from './sample.ts';
@@ -25,6 +26,8 @@ export interface CoreInstanceState {
   readonly alpha: number;
   /** 程序化实例的连续属性读数（已按轨道采样）；普通几何实例为空对象。 */
   readonly props: Readonly<Record<string, number>>;
+  /** 离散边界状态：最近一个已开始且带 params 的动作块参数（无参动作不改变状态）。 */
+  readonly state?: ActionParams;
   /** 相对存在起点的局部秒数（已夹紧到 [0, dur]）；程序化素材内部动画读它。 */
   readonly localT: number;
 }
@@ -107,6 +110,20 @@ export function evaluateInstanceProps(instance: ClipInstance, localT: number): R
   return props;
 }
 
+/** 边界状态：在 localT 之前已开始的动作块里，取起始时间最晚且带 params 的那一条。 */
+export function evaluateInstanceState(instance: ClipInstance, localT: number): ActionParams {
+  let latestAt = Number.NEGATIVE_INFINITY;
+  let latest: ActionParams | undefined;
+  for (const block of instance.actionBlocks ?? []) {
+    if (block.params === undefined || block.at > localT + EPS) continue;
+    if (block.at >= latestAt) {
+      latestAt = block.at;
+      latest = block.params;
+    }
+  }
+  return latest ?? {};
+}
+
 /** 两端渐入/渐出对 alpha 的影响。返回 null 表示渐出已经走到 0，这一帧不再在场。 */
 const alphaOf = (instance: ClipInstance, localT: number): number | null => {
   const existence = instance.existence;
@@ -143,6 +160,7 @@ export function evaluateCoreInstance(instance: ClipInstance, clipT: number): Cor
     pose: poseOf(instance, localT),
     alpha,
     props: evaluateInstanceProps(instance, localT),
+    state: evaluateInstanceState(instance, localT),
     localT,
   };
 }

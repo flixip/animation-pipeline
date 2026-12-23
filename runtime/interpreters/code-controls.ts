@@ -1,6 +1,8 @@
 // 程序化实例的控制面校验：连续属性、事件绑定、连续动作包装。
 // 加载期一次校验完，运行时（烘焙 / 拖拽 / 面板）不再判断声明形状。
 import type {
+  ActionParamOption,
+  ActionParamSpec,
   ActionWrap,
   DragPropBinding,
   PropertyBinding,
@@ -23,9 +25,11 @@ const PROPERTY_KEYS = new Set([
   'exposed',
   'writable',
 ]);
-const BINDING_KEYS = new Set(['event', 'target', 'props', 'action']);
+const BINDING_KEYS = new Set(['event', 'target', 'props', 'action', 'apply', 'resolve']);
 const DRAG_PROP_KEYS = new Set(['scale', 'axis', 'min', 'max']);
-const ACTION_KEYS = new Set(['id', 'label', 'dur', 'lockDur', 'writes', 'expr']);
+const ACTION_KEYS = new Set(['id', 'label', 'dur', 'lockDur', 'params', 'writes', 'expr']);
+const PARAM_KEYS = new Set(['id', 'label', 'type', 'default', 'min', 'max', 'step', 'options']);
+const OPTION_KEYS = new Set(['value', 'label']);
 const UNITS = new Set(['px', 'deg', '%', 's']);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -126,7 +130,116 @@ function dragPropsOf(raw: unknown, properties: PropertyDefs, at: string): Record
   return out;
 }
 
-/** `bindings`：只允许 drag / click，目标试点只收 self；输入事件是交互的唯一来源。 */
+function optionsOf(raw: unknown, at: string): ActionParamOption[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(`${at}.options 必须是非空选项数组`);
+  const seen = new Set<string>();
+  const out: ActionParamOption[] = [];
+  for (const [index, item] of raw.entries()) {
+    const oAt = `${at}.options[${index}]`;
+    if (!isRecord(item)) throw new Error(`${oAt} 必须是 { value, label }`);
+    const extra = extraKeysOf(item, OPTION_KEYS, oAt);
+    if (extra.length > 0) throw new Error(`${oAt} 多出 ${extra.join(' / ')}`);
+    if (typeof item.value !== 'string') throw new Error(`${oAt}.value 必须是字符串`);
+    if (seen.has(item.value)) throw new Error(`${oAt}.value 重复："${item.value}"`);
+    seen.add(item.value);
+    const label = typeof item.label === 'string' && item.label.trim() !== '' ? item.label : item.value;
+    out.push({ value: item.value, label });
+  }
+  return out;
+}
+
+function paramOf(raw: unknown, index: number, ids: Set<string>, at: string): ActionParamSpec {
+  if (!isRecord(raw)) throw new Error(`${at}[${index}] 必须是参数声明对象`);
+  const pAt = `${at}[${index}]`;
+  const extra = extraKeysOf(raw, PARAM_KEYS, pAt);
+  if (extra.length > 0) throw new Error(`${pAt} 多出 ${extra.join(' / ')}`);
+  if (typeof raw.id !== 'string' || raw.id.trim() === '') throw new Error(`${pAt} 缺 id`);
+  if (ids.has(raw.id)) throw new Error(`${pAt} 与前面的参数重名："${raw.id}"`);
+  ids.add(raw.id);
+  if (raw.type !== 'choice' && raw.type !== 'number' && raw.type !== 'text') {
+    throw new Error(`${pAt}.type=${String(raw.type)} 不认识：可用 choice / number / text`);
+  }
+  const label = typeof raw.label === 'string' && raw.label.trim() !== '' ? raw.label : raw.id;
+  if (raw.type === 'choice') {
+    if (raw.min !== undefined || raw.max !== undefined || raw.step !== undefined) {
+      throw new Error(`${pAt} 是 choice，不能写 min / max / step`);
+    }
+    const options = optionsOf(raw.options, pAt);
+    if (typeof raw.default !== 'string' || !options.some((option) => option.value === raw.default)) {
+      throw new Error(`${pAt}.default 必须是 options 里的 value`);
+    }
+    return { id: raw.id, label, type: 'choice', default: raw.default, options };
+  }
+  if (raw.options !== undefined) throw new Error(`${pAt} 是 ${raw.type}，不能写 options`);
+  if (raw.type === 'number') {
+    const fallback = finiteOf(raw.default, `${pAt}.default`);
+    const min = raw.min === undefined ? undefined : finiteOf(raw.min, `${pAt}.min`);
+    const max = raw.max === undefined ? undefined : finiteOf(raw.max, `${pAt}.max`);
+    if (min !== undefined && max !== undefined && min > max) throw new Error(`${pAt} 的 min 不能大于 max`);
+    if ((min !== undefined && fallback < min) || (max !== undefined && fallback > max)) {
+      throw new Error(`${pAt}.default 超出范围`);
+    }
+    const step = raw.step === undefined ? undefined : finiteOf(raw.step, `${pAt}.step`);
+    if (step !== undefined && !(step > 0)) throw new Error(`${pAt}.step 必须大于 0`);
+    return {
+      id: raw.id, label, type: 'number', default: fallback,
+      ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }),
+      ...(step === undefined ? {} : { step }),
+    };
+  }
+  if (raw.min !== undefined || raw.max !== undefined || raw.step !== undefined) {
+    throw new Error(`${pAt} 是 text，不能写 min / max / step`);
+  }
+  if (typeof raw.default !== 'string') throw new Error(`${pAt}.default 必须是字符串`);
+  return { id: raw.id, label, type: 'text', default: raw.default };
+}
+
+function paramsOf(raw: unknown, at: string): ActionParamSpec[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(`${at}.params 必须是非空参数数组`);
+  const ids = new Set<string>();
+  return raw.map((item, index) => paramOf(item, index, ids, `${at}.params`));
+}
+
+function bindingOf(item: Record<string, unknown>, properties: PropertyDefs, at: string): PropertyBinding {
+  if (item.event === 'drag') {
+    if (item.action !== undefined || item.resolve !== undefined) throw new Error(`${at} 是 drag 绑定，不能写 action / resolve`);
+    const hasProps = item.props !== undefined;
+    const hasApply = item.apply !== undefined;
+    if (hasProps === hasApply) throw new Error(`${at} 的 drag 绑定必须在 props 静态映射和 apply(event, ctx) 函数中二选一`);
+    if (hasApply) {
+      if (typeof item.apply !== 'function') throw new Error(`${at}.apply 必须是函数`);
+      return { event: 'drag', target: 'self', apply: item.apply as never };
+    }
+    return { event: 'drag', target: 'self', props: dragPropsOf(item.props, properties, at) };
+  }
+  if (item.event === 'wheel') {
+    if (item.props !== undefined || item.action !== undefined || item.resolve !== undefined) {
+      throw new Error(`${at} 是 wheel 绑定，不能写 props / action / resolve`);
+    }
+    if (typeof item.apply !== 'function') throw new Error(`${at} 的 wheel 绑定必须有 apply(event, ctx) 函数`);
+    return { event: 'wheel', target: 'self', apply: item.apply as never };
+  }
+  if (item.event === 'click') {
+    if (item.props !== undefined || item.apply !== undefined) throw new Error(`${at} 是 click 绑定，不能写 props / apply`);
+    const hasAction = item.action !== undefined;
+    const hasResolve = item.resolve !== undefined;
+    if (hasAction === hasResolve) {
+      throw new Error(`${at} 的 click 绑定必须在 action id 和 resolve(event, ctx) 函数中二选一`);
+    }
+    if (hasResolve) {
+      if (typeof item.resolve !== 'function') throw new Error(`${at}.resolve 必须是函数`);
+      return { event: 'click', target: 'self', resolve: item.resolve as never };
+    }
+    if (typeof item.action !== 'string' || item.action.trim() === '') {
+      throw new Error(`${at} 是 click 绑定，action 必须是非空 action id`);
+    }
+    return { event: 'click', target: 'self', action: item.action };
+  }
+  throw new Error(`${at} 的 event=${String(item.event)} 不认识：可用 drag / wheel / click`);
+}
+
+/** `bindings`：drag / wheel / click，目标试点只收 self；静态 props/action 与事件时计算 apply/resolve 二选一。 */
 export function assertCodeBindings(raw: unknown, where: string, properties: PropertyDefs): readonly PropertyBinding[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) throw new Error(`${where} 的 bindings 必须是数组`);
@@ -134,35 +247,29 @@ export function assertCodeBindings(raw: unknown, where: string, properties: Prop
     const at = `${where} 的 bindings[${index}]`;
     if (!isRecord(item)) throw new Error(`${at} 必须是绑定对象`);
     const extra = extraKeysOf(item, BINDING_KEYS, at);
-    if (extra.length > 0) throw new Error(`${at} 多出 ${extra.join(' / ')}：绑定只许 event · target · props · action`);
+    if (extra.length > 0) {
+      throw new Error(`${at} 多出 ${extra.join(' / ')}：绑定只许 event · target · props · action · apply · resolve`);
+    }
     const target = item.target ?? 'self';
     if (target !== 'self') throw new Error(`${at} 的 target=${String(target)} 不认识：试点只支持 self`);
-    if (item.event === 'drag') {
-      if (item.action !== undefined) throw new Error(`${at} 是 drag 绑定，不能同时写 action`);
-      return { event: 'drag', target: 'self', props: dragPropsOf(item.props, properties, at) };
-    }
-    if (item.event === 'click') {
-      if (item.props !== undefined) throw new Error(`${at} 是 click 绑定，不能写 props`);
-      if (typeof item.action !== 'string' || item.action.trim() === '') {
-        throw new Error(`${at} 是 click 绑定，必须写明要触发的 action id`);
-      }
-      return { event: 'click', target: 'self', action: item.action };
-    }
-    throw new Error(`${at} 的 event=${String(item.event)} 不认识：可用 drag / click`);
+    return bindingOf(item, properties, at);
   });
 }
 
 function actionOf(raw: unknown, properties: PropertyDefs, ids: Set<string>, at: string): ActionWrap {
   if (!isRecord(raw)) throw new Error(`${at} 必须是动作包装对象`);
   const extra = extraKeysOf(raw, ACTION_KEYS, at);
-  if (extra.length > 0) throw new Error(`${at} 多出 ${extra.join(' / ')}：动作包装只许 id · label · dur · lockDur · writes · expr`);
+  if (extra.length > 0) {
+    throw new Error(`${at} 多出 ${extra.join(' / ')}：动作包装只许 id · label · dur · lockDur · params · writes · expr`);
+  }
   if (typeof raw.id !== 'string' || raw.id.trim() === '') throw new Error(`${at} 缺 id`);
   if (ids.has(raw.id)) throw new Error(`${at} 与前面的动作重名："${raw.id}"`);
   ids.add(raw.id);
   const label = typeof raw.label === 'string' && raw.label.trim() !== '' ? raw.label : raw.id;
   const dur = finiteOf(raw.dur, `${at}.dur`);
   if (!(dur > 0)) throw new Error(`${at}.dur 必须大于 0`);
-  if (typeof raw.expr !== 'function') throw new Error(`${at}.expr 必须是 (t, base) => ({ ... }) 函数`);
+  if (typeof raw.expr !== 'function') throw new Error(`${at}.expr 必须是 (t, base, params) => ({ ... }) 函数`);
+  const params = paramsOf(raw.params, at);
   if (!Array.isArray(raw.writes) || raw.writes.length === 0) {
     throw new Error(`${at}.writes 必须是非空属性 id 数组`);
   }
@@ -180,6 +287,7 @@ function actionOf(raw: unknown, properties: PropertyDefs, ids: Set<string>, at: 
     label,
     dur,
     lockDur: boolOf(raw.lockDur, false, `${at}.lockDur`),
+    ...(params === undefined ? {} : { params }),
     writes,
     expr: raw.expr as ActionWrap['expr'],
   };

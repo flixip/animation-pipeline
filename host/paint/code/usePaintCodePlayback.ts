@@ -1,7 +1,7 @@
 // 绘画区程序化实例的动作试播：按工程 fps 把动作烘焙成关键帧轨道，再用 rAF 采样回放。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ActionWrap, Material } from '../../../contract/types.ts';
-import { bakeAction, sampleActionTracks } from '../../../runtime/action-wrap.ts';
+import type { ActionParams, ActionWrap, Material } from '../../../contract/types.ts';
+import { actionLabelWithParams, bakeAction, resolveActionParams, sampleActionTracks } from '../../../runtime/action-wrap.ts';
 
 export interface PaintCodePlayback {
   readonly actionId: string;
@@ -26,16 +26,18 @@ function startCodePlayback(
   base: Readonly<Record<string, number>>,
   fps: number,
   dur: number,
+  params: ActionParams,
+  label: string,
   propsRef: PropsRef,
   setProps: SetProps,
   onProgress: (state: PaintCodePlayback | null) => void,
 ): PlaybackRun {
-  const bake = bakeAction(action, base, fps, dur);
+  const bake = bakeAction(action, base, fps, dur, params);
   const started = performance.now();
   let raf: number | null = null;
   let cancelled = false;
   const info = (progress: number): PaintCodePlayback => ({
-    actionId: action.id, label: action.label, progress, dur, frames: bake.frames,
+    actionId: action.id, label, progress, dur, frames: bake.frames,
   });
   const step = (now: number): void => {
     if (cancelled) return;
@@ -92,7 +94,7 @@ export function usePaintCodePlayback(
   }, [material, stopRun, resetDurations]);
   useEffect(() => () => stopRun(), [stopRun]);
 
-  const trigger = useCallback((actionId: string) => {
+  const trigger = useCallback((actionId: string, params?: ActionParams) => {
     if (material === null) return;
     const action = material.actions.find((item) => item.id === actionId);
     if (action === undefined) {
@@ -103,7 +105,11 @@ export function usePaintCodePlayback(
     const dur = durations[actionId] ?? action.dur;
     try {
       setNotice(null);
-      runRef.current = startCodePlayback(action, { ...propsRef.current }, fps, dur, propsRef, setProps, setPlayback);
+      const resolved = resolveActionParams(action, params);
+      const label = actionLabelWithParams(action, resolved);
+      runRef.current = startCodePlayback(
+        action, { ...propsRef.current }, fps, dur, resolved, label, propsRef, setProps, setPlayback,
+      );
     } catch (error) {
       setPlayback(null);
       setNotice(errorText(error));

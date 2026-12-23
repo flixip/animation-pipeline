@@ -67,6 +67,8 @@ export interface InstanceView {
   readonly time?: number;
   /** 程序化素材当前时刻的连续属性读数（已合并默认值；普通几何实例为空）。 */
   readonly props?: Readonly<Record<string, number>>;
+  /** 离散边界状态（当前生效的动作块参数，如 select/clear 的目标）；普通实例为空。 */
+  readonly state?: ActionParams;
 }
 
 /**
@@ -183,13 +185,71 @@ export interface PropertySpec {
 }
 export type PropertyDefs = Readonly<Record<string, PropertySpec>>;
 
-/** 拖拽绑定：指针位移（px）乘 scale 后累加到属性；axis 决定读 dx 还是 dy（缺省 x）。 */
+/** 动作参数：离散目标（节点 id、卡片 id）或数值/文本，随动作块落盘，也作为边界状态传给 draw。 */
+export type ActionParamValue = string | number | boolean;
+export type ActionParams = Readonly<Record<string, ActionParamValue>>;
+
+export interface ActionParamOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** 动作参数声明：面板 / 剪辑区据此生成选择或输入控件；默认值必填。 */
+export interface ActionParamSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly type: 'choice' | 'number' | 'text';
+  readonly default: ActionParamValue;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  readonly options?: readonly ActionParamOption[];
+}
+
+/** 指针事件的局部坐标：与 draw 同一坐标系（画布中心为原点，宽高是素材盒的 w/h）。 */
+export interface PointerSpace {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+export interface DragEventInput extends PointerSpace {
+  readonly dx: number;
+  readonly dy: number;
+}
+
+export interface WheelEventInput extends PointerSpace {
+  readonly deltaY: number;
+  readonly deltaX: number;
+}
+
+export type ClickEventInput = PointerSpace;
+
+/** 事件时计算绑定的上下文：当前连续属性、素材盒与当前边界状态。 */
+export interface BindingContext {
+  readonly props: Readonly<Record<string, number>>;
+  readonly box: Box;
+  readonly state: ActionParams;
+}
+
+/** 事件时计算绑定返回：写哪些连续属性（绝对新值，平台校验并夹到声明范围）。 */
+export type BindingPatch = Readonly<Record<string, number>>;
+
+/** 点击当场命中后触发哪个动作、带什么参数；null = 这一下不触发动作。 */
+export interface ClickResolution {
+  readonly action: string;
+  readonly params?: ActionParams;
+}
+
+/** 静态拖拽绑定：指针位移（px）乘 scale 后累加到属性；axis 决定读 dx 还是 dy（缺省 x）。 */
 export interface DragPropBinding {
   readonly scale: number;
   readonly axis: 'x' | 'y';
   readonly min?: number;
   readonly max?: number;
 }
+
 export type PropertyBinding =
   | {
       readonly event: 'drag';
@@ -197,19 +257,43 @@ export type PropertyBinding =
       readonly props: Readonly<Record<string, DragPropBinding>>;
     }
   | {
+      readonly event: 'drag';
+      readonly target: 'self';
+      /** 事件时当场计算：读当前 props 与指针 dx/dy，返回属性绝对新值。 */
+      readonly apply: (event: DragEventInput, ctx: BindingContext) => BindingPatch;
+    }
+  | {
+      readonly event: 'wheel';
+      readonly target: 'self';
+      /** 事件时当场计算：读滚轮增量与指针局部坐标（x/y 为画布中心原点的局部坐标），返回属性绝对新值。 */
+      readonly apply: (event: WheelEventInput, ctx: BindingContext) => BindingPatch;
+    }
+  | {
       readonly event: 'click';
       readonly target: 'self';
       readonly action: string;
+    }
+  | {
+      readonly event: 'click';
+      readonly target: 'self';
+      /** 事件时当场命中：按当前 props / 边界状态解析目标，返回要触发的动作与参数。 */
+      readonly resolve: (event: ClickEventInput, ctx: BindingContext) => ClickResolution | null;
     };
 
-/** 固有连续动作包装：`expr(t, base)` 在归一化进度 t∈[0,1] 上给出所有写入属性的值，平台负责采样烘焙。 */
+/** 固有连续动作包装：`expr(t, base, params)` 在归一化进度 t∈[0,1] 上给出所有写入属性的值，平台负责采样烘焙。 */
 export interface ActionWrap {
   readonly id: string;
   readonly label: string;
   readonly dur: number;
   readonly lockDur: boolean;
+  /** 动作参数声明（缺省无参）；解析后的 params 随动作块落盘，并作为该时刻之后的边界状态。 */
+  readonly params?: readonly ActionParamSpec[];
   readonly writes: readonly string[];
-  readonly expr: (t: number, base: Readonly<Record<string, number>>) => Readonly<Record<string, number>>;
+  readonly expr: (
+    t: number,
+    base: Readonly<Record<string, number>>,
+    params: ActionParams,
+  ) => Readonly<Record<string, number>>;
 }
 
 /** 一次动作烘焙的结果：按写入通道拆成普通关键帧轨道，时间从 0 开始（局部秒）。 */

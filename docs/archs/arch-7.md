@@ -1,6 +1,6 @@
 # arch-7 · 素材、程序化实例与可选视窗
 
-> 状态：**二版**（2026-12-22，补“属性与事件绑定、连续动作包装、自动落帧与绘画区预览”口径；同日调整顺序：绘画区预览与自定义包装先行，剪辑区首版只做属性面板调属性落帧与直接消费动作，姿态动作包装后置；剪辑区画布鼠标事件不排除，后续按分工接入）。同日 `cube-pilot` 小试点、绘画区自定义动作包装首版与剪辑区时间轴动作块已落地（K12 修正为关键帧分组手柄），契约与运行时实现记录见文末 K10 / K11 / K12。
+> 状态：**二版**（2026-12-22，补“属性与事件绑定、连续动作包装、自动落帧与绘画区预览”口径；同日调整顺序：绘画区预览与自定义包装先行，剪辑区首版只做属性面板调属性落帧与直接消费动作，姿态动作包装后置；剪辑区画布鼠标事件不排除，后续按分工接入）。同日 `cube-pilot` 小试点、绘画区自定义动作包装首版与剪辑区时间轴动作块已落地（K12 修正为关键帧分组手柄），契约与运行时实现记录见文末 K10 / K11 / K12；2026-12-23 继续落地 K13 统一帧模型 / 锁帧与 K14 事件时计算绑定、带参数动作、边界状态及信念之网迁移。
 > 承 arch-0 A13（3D 对剪辑区是输入/图层，不是平台能力）、arch-1 B10（素材与实例是一层原型）、arch-1.6 H5（`engine: 'code'`）、
 > `docs/clip-area.md`（现行 `ClipCore` 与渲染链路）。
 > 这一份定的是**素材模型与 3D 扩展的大方向**：程序化实例如何统一进入剪辑区，视窗何时存在、draw 归谁所有，以及程序化实例的控制面（属性、事件绑定、连续动作包装与自动落帧）。
@@ -249,8 +249,8 @@ actions:
   select(target): 连续动作包装（表达式），默认 dur 0.8s，可调、可锁
 ```
 
-- **持续操控绑到属性**：`drag / wheel` 这类连续输入直接写连续属性，没有自己的动作块。
-- **离散触发绑到动作**：`click` 命中目标、带目标按钮等调用动作包装；`target` 由素材命中检测或按钮自带。
+- **持续操控绑到属性**：`drag / wheel` 这类连续输入直接写连续属性，没有自己的动作块；既支持旧的静态 `drag.props` 映射，也支持事件时计算 `drag.apply(event, ctx) / wheel.apply(event, ctx)`（`ctx` 带当前 `props / state / box`，指针坐标与 `draw` 同一坐标系、画布中心为原点）。
+- **离散触发绑到动作**：`click` 命中目标、带目标按钮等调用动作包装；静态写法是 `click.action`（固定 action id），事件时写法是 `click.resolve(event, ctx) -> { action, params? } | null`，当场算命中并解析目标动作与参数；`target` 由素材命中检测或按钮自带。
 - **命中检测归素材**：画布上点到什么节点 / 卡片由素材给出 `target`；按钮是另一种带目标的入口，两者触发后解析成同一个动作调用。
 - **无绑定则无交互**：例如线索墙若没绑定 `drag → camX / camY`，绘画区和剪辑区预览里就不应能拖墙；绑定了才出现这个操作能力。
 
@@ -262,7 +262,8 @@ actions:
 value(t) -> { focusX, focusY, focusZ, zoom, ringMix, dimMix, hudAlpha }
 ```
 
-- `t` 是归一化动作进度（平台可同时给 `localT / dur`）；表达式必须确定性：只依赖 `t`、解析后的参数和起始值，不读系统时间、不用未固定种子的随机、不靠帧间隔累加。
+- `t` 是归一化动作进度（平台可同时给 `localT / dur`）；表达式签名 `expr(t, base, params)`（无参动作 `params` 为空对象）：只依赖 `t`、解析后的参数和起始值，不读系统时间、不用未固定种子的随机、不靠帧间隔累加。动作可声明 `params?: ActionParamSpec[]`（`choice / number / text`，带默认值 / 范围 / 选项），平台解析校验后随动作块落 `params`；只含一个选项的 choice 不追加到 label，多选项 choice 用 `actionLabelWithParams` 追加选项名（如「聚焦节点 · LLM 应用」）。
+- 离散状态由动作块参数承载：`evaluateInstanceState(instance, localT)` 取 `localT` 之前最近一个带 `params` 的动作块作为边界状态（无参动作不改变状态），随 `evaluateCoreInstance(...).state` 传入 `draw` 的 `ctx.state`。
 - 表达式输出多条已声明连续属性在 `t` 时刻的值；包装只描述“这段时间怎么变”，不负责排时间轴。
 - 平台按项目帧率（或选定采样步长）调用表达式，**自动落帧**到对应属性轨道；播放、擦洗、导出只读落好的帧 / 关键帧，不再依赖表达式运行。
 - 包装实例保存两部分：**来源**（表达式 / 模板、参数、`dur`、可选触发）与**落帧结果**（各属性轨道的帧 / 关键帧）。通道未手动编辑时跟随来源：改参数、改 `dur` 会重新落帧；某条通道被手动改过之后转为手动轨道，其他通道仍可跟随模板。
@@ -575,3 +576,40 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 用户要求「把这个锁换成 svg」。`host/clip/ClipKeyMarks.tsx` 把锁帧虚线中点的 `<i class="clip-tl-frame-lock-tag">锁</i>` 换成 8×8 内联 SVG（`viewBox="0 0 10 10"`，`currentColor` 锁梁 path + 锁体 rect）；`host/clip/clip.css` 把 `.clip-tl-frame-lock-tag` 由文字标签改为 10×10 金底图标容器（`inline-flex` 居中、`top:-5px`、`line-height:0`），锁帧虚线、端点金环、`title` 提示、锁帧交互均未改。
 
 浏览器验收（`_lock-svg-check` 副本 + 5175 writer，Playwright 2x）：`[data-testid="clip-frame-lock"]` 内 `.clip-tl-frame-lock-tag` 含 `<svg>`、无文字、10×10 CSS 盒，锁图标完整可辨，0 pageerror / console error。截图归档 `impl-clip-lock-svg-tag.png`、`impl-clip-lock-svg-tag-zoom.png`。
+
+---
+
+## K14 · 事件时计算绑定、带参数动作、边界状态与信念之网迁移（2026-12-23）
+
+用户要求「把线索墙或者新年之网搬过来。验证新契约，这两个的动作包装有点特别，鼠标事件当场计算」；线索墙依赖 DOM 卡片 + Canvas 红线，先迁纯 Canvas 的信念之网（`bookreader` 的 `reader/templates/belief-net`，默认 Python 总网 22 节点 / 27 边）验证契约，线索墙后置。
+
+### 契约与运行时（本次落地）
+
+- **事件时计算绑定**（`contract/types.ts`、`runtime/interpreters/code-controls.ts`、`runtime/code-bindings.ts`）：
+  - `BindingContext = { props, box:{x,y,w,h}, state }`；指针坐标与 `draw` 同坐标系：画布中心为原点，宽高为素材盒 `w / h`。
+  - `drag`：旧静态 `props` 映射保留；新写法 `apply(event, ctx) -> 属性补丁`，与 `props` 二选一。`wheel` 只收 `apply(event, ctx) -> 补丁`（`WheelEventInput` 带 `deltaX/deltaY` 与局部坐标）。`click`：旧 `action` id 保留；新写法 `resolve(event, ctx) -> { action, params? } | null`，与 `action` 二选一。
+  - `applyEventBinding` / `resolveClickBinding` 在运行时校验补丁：属性必须已声明、连续、可写、返回有限数，并用 `clampPropertyValue` 夹到属性 min/max；click resolve 返回非空 action id，params 只收 string / number(有限) / boolean。
+- **带参数动作**（`runtime/action-wrap.ts`、`contract/schema/clip-action-block.ts`）：
+  - `ActionWrap.params?: ActionParamSpec[]`（`choice` 带 options/default，`number` 带 min/max/step/default，`text` 带 default）；`expr(t, base, params)` 三参，`evalAction / bakeAction` 透传解析后的参数。
+  - `resolveActionParams(action, raw?)` 缺省取声明默认值，只收已声明 id，按类型校验；`actionLabelWithParams` 对多选项 choice 追加选项 label（`聚焦节点 · LLM 应用`），单选项与无参动作保持原 label。
+  - `CoreActionBlock.params?: Record<string, string | number | boolean>`：只保存解析后的扁平参数；`bakeCoreAction(..., defaults, params)` 仅在动作声明了 `params` 时写入 block.params；无参动作不写。
+  - `evaluateInstanceState(instance, localT)`：在 `localT` 之前已开始的动作块里取起始时间最晚且带 `params` 的一条作为边界状态；无参动作不改变状态；`evaluateCoreInstance` 返回 `state`，经 `draw` 的 `ctx.state` / `CodeDrawContext.state` / `InstanceView.state` 传入渲染链。
+- **绘画区**：`usePaintCodeSession` 管属性会话值与边界状态（素材切换重置）；`usePaintCodeOps` 分派 drag / wheel / click（点击 resolve 动作 + 参数 → `trigger(actionId, params)`）；`usePaintCodePlayback` 的 `trigger` 收参数并带参烘焙，进度 label 用 `actionLabelWithParams`；`PaintCodeStage` 按素材盒算 fit 与 `state`；`usePaintCodePointer` 注册非 passive `wheel` 并换算画布局部坐标；`PaintCodeActions` 用共享 `ActionParamFields`（`code-param-<action>-<param>`）。
+- **剪辑区**：`ProcSection` 动作行用 `useActionParams(action, existing)` 同步现有块参数，新增参数控件 `ci-action-param-<action>-<param>`；`bakeCoreAction` 第 8 参 params 落盘；`.action-param-row / .action-param-field` 改为整行「标签 nowrap + 控件占满剩余宽度（max 170px）」，修复窄栏目标标签竖排换行。
+
+### 信念之网原型（`projects/belief-net`，工程目录被 `.gitignore` 忽略，本地可打开）
+
+- `project.json` / `clips/intro.json` / `prototypes/belief-net/{proto.json,code.js}`；画布盒固定 1200×760（`measure` 返回居中盒），`draw` 用中心原点坐标。
+- 公开属性：`yaw`（度，默认 31.5，±360）、`pitch`（度，默认 -6.9，±60）、`zoom`（默认 1，0.6–1.9）；内部属性：`focusX/Y/Z`、`focusMix`（0–1）。
+- 动作：`select`（label「聚焦节点」，dur 1.1，参数 `target` 22 个节点 choice，写 focus 三轴 + zoom + focusMix，加动作用 easeInOut 推到目标节点并放大到 `max(base.zoom,1.55)`）；`clear`（label「回到全览」，dur 0.9，无参，focus 三轴归 0、zoom 回 1、focusMix 回 0；无参不覆盖边界状态，draw 用 focusMix 淡出聚焦）。
+- 绑定：drag 当场算 `yaw += dx * 0.3438`、`pitch = clamp(... + dy * 0.2292, ±60)`；wheel 当场算 `zoom = clamp(zoom * exp(-deltaY * 0.0012), 0.6, 1.9)`；click 用与 draw 同一套投影 `pickNode` 命中最近最前节点，命中 `resolve` 返回 `{action:'select', params:{target}}`，空白返回 `{action:'clear'}`。
+- 视觉：深色 `#070a10` + 分层同心圆近似双色光晕 + 84 颗确定性星点；节点扁平色 + 半透明外圈近似原版径向光晕；邻居按 Fibonacci 球壳环分布（半径 0.95、y 压扁 0.85）并在 `focusMix` 中插值；边 / 节点 / 标签按聚焦混合变暗与高亮，标签做节点盒与已放标签碰撞避让（无空位时退到重叠少的位置，不隐藏）；左上标题、左下簇图例、右下操作提示为场景内细字；数据里 `llm` 与 `python` 重叠的 pos 修正为 `[0.42,0.56,-0.72]`。
+- 与线索墙差异：线索墙是 DOM 纸型卡片 + Canvas 红线，缩放/拖动依赖 DOM 布局与图片卡片，待后续再迁；本轮未改 `E:\github\anim`。
+
+### 验证
+
+- `npm run check`：171 files / 1360 tests 通过（`check:types`、`check-layers`、`check-size`、`check-migrate`、`vitest run` 全绿）；新增 `tests/unit/code-bindings-params.test.ts` 6 条覆盖计算绑定、参数解析 / label、带参烘焙与边界状态；`tests/unit/code-engine.test.ts` / `proc-material.test.ts` 更新新契约断言。
+- 浏览器（`projects/belief-net` + 5175 writer，Playwright 2x）：
+  - 绘画区：初始 31.5/-6.9/1；拖 80/40px → yaw 59.004、pitch 2.268；滚轮 → zoom 1.197；点画布中心选中 Python（进度条 + `播放中 · 聚焦节点 · Python`，缩放 1.55，1.1s 后聚焦环展开）；点空白触发 clear 回全览；面板选 LLM 播放 → 聚焦 LLM 应用；0 pageerror / console error。
+  - 剪辑区：CLIPLAB seek 1.0s 选 LLM 加 `select`，落 `params:{target:'llm'}`、label「聚焦节点 · LLM 应用」、5 条属性轨；4.0s 加 `clear` 无 params；刷新后 2.5s 仍聚焦 LLM、5.5s 回全览；右栏参数行标签单行、下拉显示 `llm`，0 报错。
+  - 截图归档：`assets/impl-belief-net-paint.png`、`impl-belief-net-focus-llm.png`、`impl-belief-net-clip-param.png`（`user-style-preferences`）。

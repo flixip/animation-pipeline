@@ -35,15 +35,25 @@ function PropRow({ id, spec, code }: { readonly id: string; readonly spec: Prope
 function BindingHints({ proto, code }: { readonly proto: CodeProto; readonly code: PaintCodeState }) {
   const hints: string[] = [];
   if (code.dragBinding !== null) {
-    const labels = Object.keys(code.dragBinding.props).map((id) => code.material?.properties[id]?.label ?? id);
-    hints.push(`拖动方块 → 改 ${labels.join(' / ')}`);
+    if ('props' in code.dragBinding) {
+      const labels = Object.keys(code.dragBinding.props).map((id) => code.material?.properties[id]?.label ?? id);
+      hints.push(`拖动方块 → 改 ${labels.join(' / ')}`);
+    } else {
+      hints.push('拖动 → 素材代码当场计算属性');
+    }
   }
-  if (code.clickAction !== null) {
-    const action = code.material?.actions.find((item) => item.id === code.clickAction);
-    hints.push(`点击方块 → 触发「${action?.label ?? code.clickAction}」`);
+  if (code.wheelBinding !== null) hints.push('滚轮 → 素材代码当场计算属性（指针位置参与换算）');
+  const click = code.clickBinding;
+  if (click !== null) {
+    if ('action' in click) {
+      const action = code.material?.actions.find((item) => item.id === click.action);
+      hints.push(`点击方块 → 触发「${action?.label ?? click.action}」`);
+    } else {
+      hints.push('点击 → 素材代码当场命中并解析要触发的动作');
+    }
   }
   if (hints.length === 0) {
-    hints.push('这份素材没有声明拖拽 / 点击绑定：只能在上面的属性面板里调。');
+    hints.push('这份素材没有声明拖拽 / 滚轮 / 点击绑定：只能在上面的属性面板里调。');
   }
   return (
     <div className="code-hints" data-testid="code-bindings">
