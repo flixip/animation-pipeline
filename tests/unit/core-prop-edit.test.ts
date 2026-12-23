@@ -142,6 +142,14 @@ describe('动作烘焙进 propTracks · bakeCoreAction', () => {
     expect(actionFrameCount(0, 30)).toBe(0);
   });
 
+  it('添加时勾选锁定关键帧：落 frameLocks，超出时拒绝自动缩帧', () => {
+    const baked = bakeCoreAction(clipOf(), 'cube', turn, 0.5, 30, 2, undefined, undefined, true);
+    expect(instOf(baked).frameLocks).toEqual([{ a: 0.5, b: 2.5 }]);
+    expect(instOf(baked).actionBlocks?.[0]).not.toHaveProperty('lockDur');
+    expect(() => bakeCoreAction(clipOf(), 'cube', turn, 4, 30, 2, undefined, undefined, true))
+      .toThrow(/超出实例存在区间.*锁定/);
+  });
+
   it('烘焙只登记分组手柄（无 base），重复烘焙同位置更新同一块并覆写区间键', () => {
     const next = bakeCoreAction(clipOf(), 'cube', turn, 0.5, 30, 2);
     const blocks = instOf(next).actionBlocks ?? [];

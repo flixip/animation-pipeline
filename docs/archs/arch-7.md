@@ -433,7 +433,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 **已接 UI（浏览器手测通过）**
 
 - 绘画区：选中 `code` 素材显示 `PaintCodeStage` 预览 + `PaintCodeDock`（属性输入、动作播放/时长/帧数/进度、复位；仅按 `bindings` 响应拖动与点击）。试播由 rAF 采样已烘焙轨道，结束时停在终态；时长 / 属性只在会话态试验，不写盘。
-- 剪辑区：右栏 `ProcSection` 列出公开连续属性（`ci-prop-<id>` / `ci-prop-keys-<id>`）与动作（`ci-action-bake-<id>` / `ci-action-dur-<id>`）；改属性在播放头自动落 `propTracks`，点烘焙从播放头写整组键。旧 `inspect` 字段继续走 `ProcFields`（`ci-proc-legacy`），`cube3d` 面板不变。`host/clip/clip-draw.ts` 按实例当前 `props` 调 `draw`，成片/导出链路自然带上。
+- 剪辑区：右栏 `ProcSection` 列出公开连续属性（`ci-prop-<id>` / `ci-prop-keys-<id>`）；动作区由 `ProcActions.tsx` 渲染为横排动作按钮（`ci-action-tab-<id>`，默认未选中），点击后在下方级联出表单（`ci-action-row-<id>`：`ci-action-dur-<id>` / `ci-action-param-<action>-<param>` / `ci-action-lock-<id>` / `ci-action-bake-<id>`），从播放头加动作写整组属性键并落起止全状态帧。改属性在播放头自动落 `propTracks`。旧 `inspect` 字段继续走 `ProcFields`（`ci-proc-legacy`），`cube3d` 面板不变。`host/clip/clip-draw.ts` 按实例当前 `props` 调 `draw`，成片/导出链路自然带上。
 - 试点验收：`cube-pilot` 声明 `yaw / pitch` + `drag self` + `click self -> turn`；2s@30fps 烘焙为 61 帧（末尾 `pitch` 回到 26），改 4s 为 121 帧；剪辑区播放头 1s 改 `yaw=60` 写 `{t:0,v:0},{t:1,v:60}`，再从 0.5s 烘焙后 `yaw` 区间内替换为烘焙键、区间外旧键保留。
 
 **本轮按试点边界未做**
@@ -465,7 +465,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 
 **剪辑区消费**
 
-- `ProcSection` 遍历 `material.actions`，自动列出合并后的自定义包装（`ci-action-row-<id>` / `ci-action-bake-<id>` / `ci-action-dur-<id>`），烘焙仍走 `bakeCoreAction` 写 `propTracks`；无额外分支。
+- `ProcActions.tsx` 的 `ProcActionsBlock` 遍历 `material.actions`，横排动作按钮自动列出合并后的自定义包装；点击按钮级联出表单（`ci-action-row-<id>` / `ci-action-bake-<id>` / `ci-action-dur-<id>` / `ci-action-lock-<id>`），添加仍走 `bakeCoreAction` 写 `propTracks`；无额外分支。
 
 **验收（2026-12-22，`proc-cube` 浏览器手测）**
 
@@ -508,7 +508,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 
 - `ClipKeyMarks.tsx`：全局关键帧行所有菱形统一为同一种 `<span class="clip-tl-key" data-drag="key" data-key-t=...>`，可点选、可拖动；无 `data-action-edge`、无 `data-testid="clip-action-key-start|end"`、无 `clip-tl-prop-key-free`、无动作特殊按钮。锁帧的双端菱形加 `.locked` 金环与 `data-key-locked="1"`，全局帧行画金色虚线 `.clip-tl-frame-lock` 并带「锁」标签。
 - `ClipBlock.tsx` / `ClipTimeline.tsx`：`PropActionGroup` 去掉 pointerdown，动作带只做视觉分组；`ClipTimeline` 不再挂 `useActionBlockDrag`；`host/clip/useActionBlockDrag.ts` 已删除。`useClipFrameSelection` 维护 `selectedKey / selectedKeys`（Ctrl/Meta 点选最多两帧），工具栏 `ClipFrameLockButton` 调 `toggleFrameLock`；`ClipTimeline.onNotify` 把拖帧 / 音频错误交给 `ClipShell` 的 `useClipToast`，右下 `ClipToast` 显眼提示（无 `onNotify` 回落 `clip-tl-hint`）。
-- `clip.css`：`.clip-tl-prop-action` 设 `pointer-events: none`；删除旧 prop-key-free / action-dragging / lock-dur edge 样式；基础 / 姿态 / 属性线与圆点沿用同一套深色时间轴语言；新增 `.clip-tl-lock`、`.clip-tl-key.locked`、`.clip-tl-frame-lock` / `-tag`、`.clip-toast`（右下 fixed）样式；动作行 `.ci-proc-action` 允许换行，状态 meta 单独右对齐一行。
+- `clip.css`：`.clip-tl-prop-action` 设 `pointer-events: none`；删除旧 prop-key-free / action-dragging / lock-dur edge 样式；基础 / 姿态 / 属性线与圆点沿用同一套深色时间轴语言；新增 `.clip-tl-lock`、`.clip-tl-key.locked`、`.clip-tl-frame-lock` / `-tag`、`.clip-toast`（右下 fixed）样式；旧 `.ci-proc-action` 动作行样式已由 K14.2 的 `.ci-actions-head` / `.ci-action-tabs` / `.ci-action-form` 级联表单样式取代。
 
 **测试与验收（2026-12-23）**
 
@@ -541,7 +541,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
 - 新增 `host/clip/useClipFrameSelection.ts`：`selectedKey`（主选中 = 最后选中的帧）、`selectedKeys`（最多两帧），删除 / 切换实例后自动过滤已不存在的帧。
 - 新增 `host/clip/ClipToast.tsx`：`useClipToast` + `ClipToast`，右下角 `position: fixed`，3.6s 自动消失，`info / warn`，`data-testid="clip-toast"`。`ClipShell` 持有 toast，经 `ClipTimeline.onNotify` / `ClipInspector.onNotify -> ProcSection.onNotify` 把拖帧、动作溢出等错误改为 toast（无 `onNotify` 时保留原内联提示兜底）。
 - 新增 `host/clip/ClipFrameLockButton.tsx`：时间轴工具栏 `clip-lock-frames`，恰好选中两帧才可用，点击 `toggleFrameLock` 并提交 `锁帧 a–b s（间隔固定）` / `解锁帧` + info toast。`ClipTimeline` 支持 Ctrl/Meta 点菱形切换多选（不启动拖动）、拖动时同步锁帧组多选。
-- `ClipKeyMarks.tsx` / `clip.css`：锁帧画金色虚线与锁形图标（10×10 金底、内嵌 8×8 内联 SVG，`currentColor`），菱形加 `.locked` 金环；`ProcSection.tsx` 动作区标题改「动作 · 从播放头加动作」、按钮改「加动作 · <label>」，未锁溢出显示「自动缩到 X.XXs」并允许点击自动缩帧，已锁统一显示「锁帧」、溢出显示「超出（已锁帧）」且点击走 toast 报错；动作行 meta 换到第二行右对齐，避免按钮文案被挤成省略号。
+- `ClipKeyMarks.tsx` / `clip.css`：锁帧画金色虚线与锁形图标（10×10 金底、内嵌 8×8 内联 SVG，`currentColor`），菱形加 `.locked` 金环；旧 `ProcSection.tsx` 动作区竖排按钮/meta 排版随后已被 K14.2 的横排按钮 + 级联表单取代（未锁溢出显示「自动缩到 X.XXs」并允许点击自动缩帧，已锁统一显示「锁帧」、溢出显示「超出（已锁帧）」）。
 - 浏览器验收（临时 `_lock-check` 副本 + 5175 writer，Playwright）：Ctrl 选 0.4/0.632 两帧 → 锁帧按钮 `data-locked=1`、虚线/锁标出现、toast「已锁帧」；拖 0.4 帧右移，两帧一起 `+0.12s`（0.52/0.752）间隔不变、多选跟随；解锁清空 `frameLocks`。锁动作起止帧 0.976/1.714 后拖起点，动作整段 `+0.169s` 且 `dur=0.738` 不变、yaw 块内键同步平移；已锁起止帧加 1.2s 动作报错 toast（右下 `warn`，`inline=null`）且不新增块；动作结束后 1.89s 未锁加动作自动缩到 `0.11s`；旧版拖帧越邻帧 toast「关键帧不能越过下一个关键帧…」已由 K13.2 允许跨帧取代。0 pageerror / console error，落盘一致。
 
 ---
@@ -595,7 +595,7 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
   - `CoreActionBlock.params?: Record<string, string | number | boolean>`：只保存解析后的扁平参数；`bakeCoreAction(..., defaults, params)` 仅在动作声明了 `params` 时写入 block.params；无参动作不写。
   - `evaluateInstanceState(instance, localT)`：在 `localT` 之前已开始的动作块里取起始时间最晚且带 `params` 的一条作为边界状态；无参动作不改变状态；`evaluateCoreInstance` 返回 `state`，经 `draw` 的 `ctx.state` / `CodeDrawContext.state` / `InstanceView.state` 传入渲染链。
 - **绘画区**：`usePaintCodeSession` 管属性会话值与边界状态（素材切换重置）；`usePaintCodeOps` 分派 drag / wheel / click（点击 resolve 动作 + 参数 → `trigger(actionId, params)`）；`usePaintCodePlayback` 的 `trigger` 收参数并带参烘焙，进度 label 用 `actionLabelWithParams`；`PaintCodeStage` 按素材盒算 fit 与 `state`；`usePaintCodePointer` 注册非 passive `wheel` 并换算画布局部坐标；`PaintCodeActions` 用共享 `ActionParamFields`（`code-param-<action>-<param>`）。
-- **剪辑区**：`ProcSection` 动作行用 `useActionParams(action, existing)` 同步现有块参数，新增参数控件 `ci-action-param-<action>-<param>`；`bakeCoreAction` 第 8 参 params 落盘；`.action-param-row / .action-param-field` 改为整行「标签 nowrap + 控件占满剩余宽度（max 170px）」，修复窄栏目标标签竖排换行。
+- **剪辑区**：`ProcActions.tsx` 的 `ActionEditor` / `useActionParams(action, existing)` 同步现有块参数，点击横排动作按钮后在级联表单里显示参数控件 `ci-action-param-<action>-<param>`；`bakeCoreAction` 第 8 参 params 落盘、第 9 参 `lockRequested` 控制本次是否锁帧；`.action-param-row / .action-param-field` 改为整行「标签 nowrap + 控件占满剩余宽度（max 170px）」，修复窄栏目标标签竖排换行。
 
 ### 信念之网原型（`projects/belief-net`，工程目录被 `.gitignore` 忽略，本地可打开）
 
@@ -613,3 +613,10 @@ v(t)=\operatorname{seg}_i\!\left(v_i,\ v_{i+1},\ \frac{t-t_i}{t_{i+1}-t_i}\right
   - 绘画区：初始 31.5/-6.9/1；拖 80/40px → yaw 59.004、pitch 2.268；滚轮 → zoom 1.197；点画布中心选中 Python（进度条 + `播放中 · 聚焦节点 · Python`，缩放 1.55，1.1s 后聚焦环展开）；点空白触发 clear 回全览；面板选 LLM 播放 → 聚焦 LLM 应用；0 pageerror / console error。
   - 剪辑区：CLIPLAB seek 1.0s 选 LLM 加 `select`，落 `params:{target:'llm'}`、label「聚焦节点 · LLM 应用」、5 条属性轨；4.0s 加 `clear` 无 params；刷新后 2.5s 仍聚焦 LLM、5.5s 回全览；右栏参数行标签单行、下拉显示 `llm`，0 报错。
   - 截图归档：`assets/impl-belief-net-paint.png`、`impl-belief-net-focus-llm.png`、`impl-belief-net-clip-param.png`（`user-style-preferences`）。
+
+### 剪辑区动作区横排按钮 + 级联表单（K14.2，2026-12-23）
+
+- **布局**：右栏动作区改为「动作区」标题 + 底部分隔线 + 一排等宽动作按钮（`.ci-action-tabs` / `ci-action-tab-<id>`，只显示动作 label，默认不选中），点击某个动作后在下方级联出 `.ci-action-form` 卡片：第一行 `时长 [46px] s` 与参数（如 `目标 [下拉]`）同一行，第二行 `锁定关键帧` checkbox（`ci-action-lock-<id>`），第三行左侧 meta（`N 帧` / `· 锁帧` / `超出…`）、右侧「添加」按钮（`ci-action-bake-<id>`）。替换旧的竖排「加动作 · <label>」大按钮；`ProcSection.tsx` 只保留属性区和组装，动作组件拆到 `host/clip/ProcActions.tsx`。
+- **锁定关键帧语义**：`bakeCoreAction(input, instanceId, action, localT, fps, dur, defaults?, params?, lockRequested?)` 新增第 9 参；`locked = action.lockDur || existingLocked || lockRequested === true`，用于溢出判断（已锁则拒绝自动缩帧并提示）与落帧后 `addFrameLock(start,end)`。勾选框状态：`forcedLock = action.lockDur || existingLocked` 时默认勾选且禁用 checkbox 与时长输入；否则用户可勾选，勾选即本次添加请求写 `frameLocks`。同一套 `addFrameLock`，不新增块级 `lockDur` 或第二套锁实现。
+- **验收**：`node tools/check-size.mjs`、`tsc --noEmit` 通过；Playwright（临时 `_actionform_check` 副本 + 5174 writer，1440×900 2x）：初始两个横排按钮同 y、无表单；点「聚焦节点」级联表单出现，时长输入 1.1 / 目标同步 `llm` 同 y 居中；勾「锁定关键帧」→ 添加 → 盘上 `frameLocks:[{a:1,b:2.1}]`、checkbox 变 checked+disabled、时长禁用、meta「34 帧 · 锁帧」；切「回到全览」表单切到无参、时长 0.9、默认未锁；0 console/page error。`tests/unit/core-prop-edit.test.ts` 新增 `lockRequested` 用例；全量 `npm run check` 171 files / 1361 tests 通过（EXIT=0）。
+- **样式归档**：`user-style-preferences` §1.6.49；截图 `assets/ref-clip-action-tabs-old.png`、`impl-clip-action-tabs.png`、`impl-clip-action-form-select.png`、`impl-clip-action-form-locked.png`、`impl-clip-action-form-clear.png`。

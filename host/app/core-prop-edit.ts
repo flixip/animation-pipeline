@@ -196,6 +196,7 @@ export function bakeCoreAction(
   dur: number,
   defaults?: Readonly<Record<string, number>>,
   params?: ActionParams,
+  lockRequested?: boolean,
 ): ClipCore {
   const instance = migrateActionLocks(findInstance(input, instanceId));
   const start = checkedLocalT(instance, localT);
@@ -212,7 +213,7 @@ export function bakeCoreAction(
   const existingLocked = existing !== undefined && isFramePairLocked(instance, existing.at, existing.at + existing.dur);
   const available = round4(instance.existence.dur - start);
   let blockDur = round4(dur);
-  const locked = action.lockDur || existingLocked;
+  const locked = action.lockDur || existingLocked || lockRequested === true;
   if (round4(start + blockDur) > round4(instance.existence.dur) + T_EPS) {
     if (locked) {
       throw new CoreEditError(
@@ -256,8 +257,8 @@ export function bakeCoreAction(
   current = snapshotFrame(current, end);
   const actionBlocks = sortBlocks([...blocks.filter((item) => item.id !== block.id), block]);
   let next: ClipInstance = { ...current, actionBlocks };
-  // 动作定义默认锁时长：先加动作（算出最终起止帧），再用同一套 frameLocks 锁住这两个帧。
-  if (action.lockDur || existingLocked) next = addFrameLock(next, start, end);
+  // 动作默认锁帧，或用户在添加表单勾了「锁定关键帧」：先加动作（算出最终起止帧），再用同一套 frameLocks 锁住这两个帧。
+  if (locked) next = addFrameLock(next, start, end);
   return replaceInstance(input, next);
 }
 
