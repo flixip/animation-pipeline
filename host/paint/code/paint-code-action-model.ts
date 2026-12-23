@@ -20,7 +20,6 @@ export interface ActionEditorState {
   readonly label: string;
   readonly dur: number;
   readonly durText: string;
-  readonly lockDur: boolean;
   readonly easing: CustomActionEasing;
   readonly drafts: TrackDrafts;
   readonly selectedProp: string | null;
@@ -32,7 +31,6 @@ export interface ActionEditorState {
 
 export type ActionEditorAction =
   | { type: 'label'; value: string }
-  | { type: 'lock'; value: boolean }
   | { type: 'dur'; text: string }
   | { type: 'easing'; value: CustomActionEasing }
   | { type: 'toggle'; prop: string; on: boolean; spec: PropertySpec; current: number }
@@ -146,7 +144,7 @@ export function initActionEditor(
   const selectedKeyId = selected?.on === true ? selected.keys[0]?.id ?? null : null;
   const dur = initial?.dur ?? 1;
   return {
-    label: initial?.label ?? '', dur, durText: formatNum(dur), lockDur: initial?.lockDur ?? false,
+    label: initial?.label ?? '', dur, durText: formatNum(dur),
     easing: initial?.easing ?? 'linear', drafts, selectedProp, selectedKeyId, playhead: 0,
     previewTick: 0, error: null,
   };
@@ -182,7 +180,7 @@ export function buildDef(state: ActionEditorState, props: readonly PropEntry[], 
     tracks.push({ prop, keys });
   }
   if (tracks.length === 0) return { error: '至少勾选一个参与变化的属性轨道' };
-  return { def: { id, label: name, dur: roundT(state.dur), lockDur: state.lockDur, easing: state.easing, tracks } };
+  return { def: { id, label: name, dur: roundT(state.dur), lockDur: false, easing: state.easing, tracks } };
 }
 
 function withDraft(state: ActionEditorState, prop: string, draft: TrackDraft, extra: Partial<ActionEditorState> = {}): ActionEditorState {
@@ -260,7 +258,6 @@ function reduceDur(state: ActionEditorState, text: string): ActionEditorState {
 export function reduceActionEditor(state: ActionEditorState, action: ActionEditorAction): ActionEditorState {
   switch (action.type) {
     case 'label': return { ...state, label: action.value, error: null };
-    case 'lock': return { ...state, lockDur: action.value, error: null };
     case 'dur': return reduceDur(state, action.text);
     case 'easing': return { ...state, easing: action.value, error: null, previewTick: state.previewTick + 1 };
     case 'toggle': return reduceToggle(state, action);

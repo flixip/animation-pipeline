@@ -1,4 +1,4 @@
-// 绘画区程序化实例的右栏坞：基础属性 / 对象状态 / 动作 / 操作提示四张独立可关的 dock。
+// 绘画区程序化实例的右栏坞：对象 / 属性 / 动作 / 事件四张独立可关的 dock。
 // 面板只认 Material.properties / bindings / actions，不认识具体素材。
 import type { Prototype } from '../../../contract/schema/prototype.ts';
 import type { PropertySpec } from '../../../contract/types.ts';
@@ -45,7 +45,7 @@ function EventToggles({ code }: { readonly code: PaintCodeState }) {
   return (
     <div className="code-event-section" data-testid="code-events">
       <div className="code-event-head">
-        <strong>鼠标事件（调试）</strong>
+        <strong>鼠标事件</strong>
         <span className="muted">{code.selected ? 'bbox 内生效' : '先选中实例'}</span>
       </div>
       {available.length === 0 ? (
@@ -74,7 +74,7 @@ function EventToggles({ code }: { readonly code: PaintCodeState }) {
 function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
   const note = code.selected
     ? '已选中：拖 bbox 内部移动视窗，拖四角等比缩放，拖上方圆点旋转（Shift 吸附 15°）；点 bbox 外取消选中。placement 写入 proto.json，剪辑区加入该素材时沿用。'
-    : '点击画布中的实例 bbox 选中后：可拖 bbox 移动 / 四角缩放 / 旋转，并在下方开启鼠标事件调试。placement 保存在 proto.json。';
+    : '点击画布中的实例 bbox 选中后：可拖 bbox 移动 / 四角缩放 / 旋转；鼠标事件在「事件」面板开启。placement 保存在 proto.json。';
   return (
     <div data-testid="code-object">
       <p className="note code-object-note">{note}</p>
@@ -111,7 +111,6 @@ function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
         </button>
       </div>
       {code.objectError !== null ? <p className="note bad" data-testid="code-object-error">{code.objectError}</p> : null}
-      <EventToggles code={code} />
     </div>
   );
 }
@@ -141,7 +140,7 @@ function BindingHints({ proto, code }: { readonly proto: CodeProto; readonly cod
   }
   return (
     <div className="code-hints" data-testid="code-bindings">
-      <p className="note">先点选实例，再在「对象状态」勾选 点击 / 拖拽 / 滚轮 才把对应鼠标事件交给素材；未开启时画布只做选中与 bbox 变换。</p>
+      <p className="note">先点选实例，再在本面板勾选 点击 / 拖拽 / 滚轮 才把对应鼠标事件交给素材；未开启时画布只做选中与 bbox 变换。</p>
       {hints.map((line) => <p key={line} className="note">{line}</p>)}
       <p className="note">画布：滚轮缩放 · 空格+左键 / 中键平移 · 双击适配；素材：{proto.kind} · 对象 placement 与自定义包装都保存到 proto.json。</p>
     </div>
@@ -159,7 +158,10 @@ export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; read
   const status = code.loadError ?? (material === null ? `正在加载 ${proto.file} …` : null);
   return (
     <>
-      <DockFrame id="code-base" title="基础属性" summary={proto.kind}>
+      <DockFrame id="code-object" title="对象">
+        <ObjectStateDock code={code} />
+      </DockFrame>
+      <DockFrame id="code-base" title="属性" summary={proto.kind}>
         {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
         {code.notice !== null ? <p className="note bad" data-testid="code-notice">{code.notice}</p> : null}
         {legacyPlain ? (
@@ -193,15 +195,13 @@ export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; read
           </>
         )}
       </DockFrame>
-      <DockFrame id="code-object" title="对象状态">
-        <ObjectStateDock code={code} />
-      </DockFrame>
       {material !== null && !legacyPlain ? (
         <>
           <DockFrame id="code-actions" title="动作">
             <PaintCodeActions proto={proto} code={code} material={material} />
           </DockFrame>
-          <DockFrame id="code-hints" title="操作提示">
+          <DockFrame id="code-events" title="事件">
+            <EventToggles code={code} />
             <BindingHints proto={proto} code={code} />
           </DockFrame>
         </>

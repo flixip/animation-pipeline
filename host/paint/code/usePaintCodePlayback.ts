@@ -118,7 +118,7 @@ export function usePaintCodePlayback(
 
   const setActionDur = useCallback((actionId: string, value: number) => {
     const action = material?.actions.find((item) => item.id === actionId);
-    if (action === undefined || action.lockDur) return;
+    if (action === undefined) return;
     if (!(value > 0) || !Number.isFinite(value)) {
       setNotice('动作时长必须是大于 0 的数');
       return;

@@ -62,7 +62,7 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
             value={dur}
             step={0.1}
             min={0.1}
-            disabled={action.lockDur || code.playback !== null}
+            disabled={code.playback !== null}
             onCommit={setDur}
           />
           <span className="code-dur-unit">s</span>
@@ -76,7 +76,7 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
         testIdPrefix="code-param"
       />
       <div className="code-action-meta" data-testid={`code-frames-${action.id}`}>
-        <span>{custom ? '自定义 · ' : ''}{action.lockDur ? '锁定时长' : '可调时长'}</span>
+        <span>{custom ? '自定义 · ' : ''}可调时长</span>
         <b>{code.frameCountOf(action.id)} 帧 @{code.fps}fps</b>
       </div>
       {custom ? (

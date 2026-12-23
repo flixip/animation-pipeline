@@ -1,4 +1,4 @@
-// 动作包装编辑器的两块表单：顶部元信息（名称 / 时长 / 曲线 / 锁定）与底部选中帧（时间 / 值 / 删帧 / 打帧）。
+// 动作包装编辑器的两块表单：顶部元信息（名称 / 时长 / 曲线）与底部选中帧（时间 / 值 / 删帧 / 打帧）。
 import { useEffect, useRef } from 'react';
 import type { Dispatch } from 'react';
 import type { CustomActionEasing } from '../../../contract/schema/custom-actions.ts';
@@ -52,7 +52,6 @@ export function ActionMetaFields({
             min={0.1}
             step={0.1}
             value={state.durText}
-            disabled={state.lockDur}
             onChange={(event) => dispatch({ type: 'dur', text: event.target.value })}
           />
           <span className="code-editor-unit">s</span>
@@ -69,15 +68,6 @@ export function ActionMetaFields({
             <option value="inOut">平滑（缓入缓出）</option>
           </select>
         </Field>
-        <label className="code-editor-lock" title="锁定时长后剪辑区不能拉伸">
-          <input
-            type="checkbox"
-            data-testid="code-editor-lock"
-            checked={state.lockDur}
-            onChange={(event) => dispatch({ type: 'lock', value: event.target.checked })}
-          />
-          <span>锁定关键帧时长</span>
-        </label>
       </div>
     </>
   );

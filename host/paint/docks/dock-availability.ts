@@ -65,7 +65,7 @@ export function dockAvailable(id: PaintDockId, s: DockState): boolean {
     case 'code-base':
     case 'code-object':
     case 'code-actions':
-    case 'code-hints':
+    case 'code-events':
       return true;
   }
 }

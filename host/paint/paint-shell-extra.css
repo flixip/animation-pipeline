@@ -1996,9 +1996,9 @@ html {
   color: #e6f0fb;
 }
 .code-hints {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed #2a3442;
 }
 .code-hints .note {
   margin: 3px 0 0;
@@ -2137,9 +2137,9 @@ html {
 }
 .code-reset-btn:disabled { opacity: .42; cursor: not-allowed; }
 .code-event-section {
-  margin-top: 11px;
-  padding-top: 10px;
-  border-top: 1px dashed #2a3442;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 .code-event-head {
   display: flex;
@@ -2213,22 +2213,6 @@ html {
 }
 .code-editor-name .row > input[type='number'] {
   flex: 0 0 40px;
-}
-.code-editor-lock {
-  flex: 1 1 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  color: #9aa7b6;
-  font-size: 10px;
-  line-height: 1.3;
-  cursor: pointer;
-}
-.code-editor-lock input {
-  flex: none;
-  margin: 0;
-  accent-color: #4d86c8;
 }
 .code-mt {
   margin-top: 7px;
