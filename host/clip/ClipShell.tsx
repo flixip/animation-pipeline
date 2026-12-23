@@ -880,6 +880,7 @@ export function ClipShell({ project, prototypes, target, hashes, onProjectChange
     project,
     filmTotal,
     prototypes,
+    procMaterials: procMaterials.materials,
     target,
     reloadScene: onReloadScene,
     file,

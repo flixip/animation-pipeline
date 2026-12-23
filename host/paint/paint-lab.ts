@@ -10,8 +10,10 @@
 //   - 只调本页已有的动作（setPart / setMode / beginPending / commitPending / 坞开关 / fit），
 //     不新开旁路、不直接改 proto——写盘仍然走 `bones.edit` 那一条链；
 //   - 读的 `box` / `points` 是契约里的原值（骨局部坐标），不在这里换算第二次。
-import type { Box } from '../../contract/types.ts';
+import type { ActionParams, Box, PropertyBinding, PropertyDefs, PropertySpec } from '../../contract/types.ts';
 import type { BoneEdit } from '../../runtime/bones.ts';
+import type { PaintCodeObjectState } from './code/paint-code-object.ts';
+import type { CodeEventModes, CodePointerEvent } from './code/usePaintCodeInteraction.ts';
 import type { PaintDockId } from './docks/dock-layout.ts';
 import type { EraseMode } from './ops/paint-brush-metrics.ts';
 import type { CreateOptions, PaintCreateTool } from './ops/paint-create.ts';
@@ -134,9 +136,76 @@ export interface PaintLabRef {
   readonly box: Box | null;
 }
 
+/** 程序化实例动作声明的只读摘要：固有动作与 proto.json 自定义包装共用一张表。 */
+export interface PaintLabCodeAction {
+  readonly id: string;
+  readonly label: string;
+  readonly dur: number;
+  readonly lockDur: boolean;
+  readonly source: 'intrinsic' | 'custom';
+  readonly params?: readonly { readonly id: string; readonly label: string; readonly type: string; readonly default: unknown }[];
+  readonly writes: readonly string[];
+}
+
+/** 程序化实例会话快照（只读；值口径与素材属性 dock 同源）。 */
+export interface PaintLabCodeState {
+  readonly loaded: boolean;
+  readonly kind: string | null;
+  readonly selected: boolean;
+  readonly props: Readonly<Record<string, number>>;
+  readonly state: ActionParams;
+  readonly object: PaintCodeObjectState;
+  readonly eventModes: CodeEventModes;
+  readonly properties: PropertyDefs;
+  readonly editableProps: readonly string[];
+  readonly bindings: readonly PropertyBinding[];
+  readonly actions: readonly PaintLabCodeAction[];
+  readonly playback: { readonly actionId: string; readonly label: string; readonly progress: number; readonly dur: number; readonly frames: number } | null;
+  readonly notice: string | null;
+  readonly actionError: string | null;
+  readonly saving: boolean;
+}
+
+/** 一帧完整状态快照：values 省略的字段按当前属性 dock 现值补齐（与 UI「记录当前状态」同口径）。 */
+export interface PaintLabCodeFrameInput {
+  readonly t: number;
+  readonly values?: Readonly<Record<string, number>>;
+}
+
+export interface PaintLabCodeActionInput {
+  readonly id?: string;
+  readonly label: string;
+  readonly dur?: number;
+  readonly easing?: 'linear' | 'inOut';
+  readonly frames: readonly PaintLabCodeFrameInput[];
+}
+
+export interface PaintLabCodeResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly id?: string;
+}
+
+/** 程序化实例的通用操作面：只走既有属性 dock / 事件调试 / 自定义包装写盘链，不认具体素材。 */
+export interface PaintLabCodeOps {
+  state(): PaintLabCodeState;
+  contract(kind?: string): Pick<PaintLabCodeState, 'kind' | 'properties' | 'editableProps' | 'bindings' | 'actions'> | null;
+  select(on: boolean): boolean;
+  setProps(patch: Readonly<Record<string, number>>): { readonly ok: boolean; readonly error?: string; readonly props?: Readonly<Record<string, number>> };
+  setProp(id: string, value: number): { readonly ok: boolean; readonly error?: string; readonly props?: Readonly<Record<string, number>> };
+  reset(): void;
+  setEvent(event: CodePointerEvent, on: boolean): boolean;
+  trigger(actionId: string, params?: ActionParams): boolean;
+  stop(): void;
+  saveAction(input: PaintLabCodeActionInput): Promise<PaintLabCodeResult>;
+  deleteAction(id: string): Promise<PaintLabCodeResult>;
+}
+
 export interface PaintLab {
   /** 一眼看全当前状态（脚本的断言都从这里读，不再去 DOM 里猜）。 */
   readonly state: () => PaintLabState;
+  /** 程序化实例（当前打开的是 engine:'code' 素材时）的契约驱动操作面；几何素材不受影响。 */
+  readonly code: PaintLabCodeOps;
   /** 当前帧编辑态的点 / 边 / 面快照（与 `window.__paintEdit()` 同一份）；非编辑态 = null。 */
   readonly editView: () => PaintEditView | null;
   /** 当前素材的部件表。 */

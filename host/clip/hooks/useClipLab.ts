@@ -58,6 +58,10 @@ import type { ClipSession, ClipWriteResult } from '../useClip.ts';
 import type { ClipLab, ClipLabMutation, ClipLabState } from '../clip-lab.ts';
 import { clearClipLab, exposeClipLab } from '../clip-lab.ts';
 import { addLabCard, addLabInstance, addLabText, moveLabBlock } from '../lab/clip-lab-edit.ts';
+import { createProcLabOps } from '../lab/clip-lab-proc-ops.ts';
+import type { ClipLabContext } from '../lab/clip-lab-context.ts';
+
+export type { ClipLabContext } from '../lab/clip-lab-context.ts';
 import { frameSnapshot, instancesSnapshot, materialsSnapshot, timelineSnapshot } from '../lab/clip-lab-snapshot.ts';
 import { searchClips } from '../clip-search.ts';
 import { createAudioLabOps } from '../lab/clip-lab-audio.ts';
@@ -85,64 +89,6 @@ const waitFor = (predicate: () => boolean, timeoutMs = 8000): Promise<boolean> =
     };
     tick();
   });
-
-export interface ClipLabContext {
-  readonly project: Project;
-  /** 成片总时长（秒）：按 BPM 生成拍点 / 加拍点校验范围用；未加载时为 0。 */
-  readonly filmTotal: number;
-  readonly prototypes: readonly Prototype[];
-  readonly file: string | null;
-  /** 当前 clip 在成片里的序号与全局起点秒数：自动补拍换算全局拍点用。 */
-  readonly clipIndex: number;
-  readonly clipStart: number;
-  /** 全片 clip 文档缓存：searchClips（与左栏搜索同一核心）使用。 */
-  readonly clipDocs: Readonly<Record<string, ClipCore>>;
-  /** 搜索索引就绪度：loaded / total，供 state().clipIndex 报告给 agent。 */
-  readonly clipIndexState: { readonly loaded: number; readonly total: number };
-  readonly axis: 'main' | 'clip';
-  readonly loading: boolean;
-  readonly status: string;
-  readonly error: string | null;
-  readonly problem: string | null;
-  readonly t: number;
-  readonly filmT: number;
-  readonly selectedAudio: { readonly scope: 'main' | 'clip'; readonly id: string } | null;
-  readonly selectAudio: (scope: 'main' | 'clip', id: string | null) => void;
-  readonly playing: boolean;
-  readonly selectedId: string | null;
-  readonly selectedBoneId: string | null;
-  readonly selectedKey: number | null;
-  readonly cameraSelected: boolean;
-  readonly selectedCameraKey: number | null;
-  readonly cameraFixed: boolean;
-  readonly autoKey: boolean;
-  readonly autoIk: boolean;
-  readonly pending: PendingPose | null;
-  readonly cameraPending: CameraPending | null;
-  readonly session: ClipSession;
-  readonly target: WriterTarget | null;
-  readonly reloadScene?: () => Promise<void>;
-  readonly setT: (t: number) => void;
-  readonly setPlaying: (playing: boolean) => void;
-  readonly setAxis: (axis: 'main' | 'clip') => void;
-  readonly selectInstance: (id: string | null, fit?: boolean) => void;
-  readonly selectCamera: () => void;
-  readonly selectCameraKey: (key: number | null) => void;
-  readonly setSelectedKey: (key: number | null) => void;
-  readonly setSelectedBoneId: (id: string | null) => void;
-  readonly setPending: (next: PendingPose | null) => void;
-  readonly setCameraPending: (next: CameraPending | null) => void;
-  readonly toggleAutoKey: (next: boolean) => void;
-  readonly setAutoIk: (on: boolean) => void;
-  readonly setClipPreview: (next: ClipCore | null) => void;
-  readonly setProjectPreview: (next: Project | null) => void;
-  readonly saveProject: (next: Project) => Promise<string>;
-  /** 统一撤销（片段 + 拍点等工程编辑，按最后写盘顺序）；CLIPLAB.undo 走这里而不是裸 session.undo。 */
-  readonly undo: () => Promise<{ ok: boolean; error?: string }>;
-  readonly createClip: () => Promise<{ ok: true; file: string } | { ok: false; error: string }>;
-  readonly enterClip: (file: string) => void;
-  readonly setProblem: (message: string | null) => void;
-}
 
 function checkedTransformPatch(patch: Partial<CoreTransform>, label: string): void {
   if (patch === null || typeof patch !== 'object') throw new CoreEditError(`${label} 必须是对象`);
@@ -224,7 +170,6 @@ export function useClipLab(ctx: ClipLabContext): void {
     if (!written.ok) return { ok: false, error: written.error ?? '写盘失败' };
     return { ok: true, changed: true };
   };
-
   const withClipEdit = async (
     make: (clip: ClipCore) => ClipCore,
     note: string,
@@ -595,6 +540,7 @@ export function useClipLab(ctx: ClipLabContext): void {
       );
       return result;
     },
+    ...createProcLabOps({ live: () => liveRef.current, projectFps: () => projectRef.current.fps ?? DEFAULT_FPS, locate: findInstance, localTime: toLocalTime, edit: withClipEdit }),
     registerMaterial: async ({ kind, source }) => {
       const c = liveRef.current;
       const target = c.target;

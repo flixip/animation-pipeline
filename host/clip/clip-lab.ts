@@ -16,6 +16,19 @@ import type { WorldBox } from './clip-scale.ts';
 import type { MaterialIssue } from './clip-ops.ts';
 import type { ClipSearchResult } from './clip-search.ts';
 import type { AudioPatch } from './audio-base.ts';
+import type {
+  ClipLabProcAction,
+  ClipLabProcActionOptions,
+  ClipLabProcProperty,
+  ClipLabProcSnapshot,
+} from './lab/clip-lab-proc-types.ts';
+
+export type {
+  ClipLabProcAction,
+  ClipLabProcActionOptions,
+  ClipLabProcProperty,
+  ClipLabProcSnapshot,
+} from './lab/clip-lab-proc-types.ts';
 
 /** 音频范围：'main' = project.mainAudio（全局秒）；'clip' = 当前 clip.audio（clip 内秒）。 */
 export type ClipLabAudioScope = 'main' | 'clip';
@@ -265,6 +278,14 @@ export interface ClipLab {
   setCard(id: string, patch: Partial<CoreCard>): Promise<ClipLabMutation>;
   /** 改程序化素材实例参数（instance.spec，浅合并；值传 undefined 删键回落素材默认值）。 */
   setSpec(id: string, patch: Readonly<Record<string, unknown>>): Promise<ClipLabMutation>;
+  /**
+   * 通用程序化实例操作（按已加载的 code.js 契约，不认具体素材）：
+   * 读契约 / 当刻 props / 动作，按播放头或指定绝对秒写属性关键帧，按动作 id 烘焙动作块。
+   * 与右栏 ProcSection / ProcActionsBlock 共用 writeCorePropKey / bakeCoreAction。
+   */
+  proc(id: string): ClipLabProcSnapshot | { readonly ok: false; readonly error: string };
+  procSetProp(id: string, propId: string, value: number, at?: number): Promise<ClipLabMutation>;
+  procBakeAction(id: string, actionId: string, options?: ClipLabProcActionOptions): Promise<ClipLabMutation>;
   /**
    * 快速注册一份程序化素材（engine:'code'）：先在浏览器里过源码门禁 + 导出校验（draw / inspect / actions），
    * 通过后 POST /proto/code 写 prototypes/<kind>/{proto.json,code.js} 并登记 project.json，再重读 scene。

@@ -11,6 +11,7 @@ import { geometryOps } from '../lab/paint-lab-geometry.ts';
 import { brushOps } from '../lab/paint-lab-brush.ts';
 import { poseOps } from '../lab/paint-lab-pose.ts';
 import { refOps } from '../lab/paint-lab-ref.ts';
+import { codeLabOps } from '../lab/paint-lab-code.ts';
 
 export function usePaintLab(paint: PaintState, docks: PaintDockLayout): void {
   const { scene, mode, editSub, part, selParts, bone, layer, pending, boneChain, setMode } = paint;
@@ -32,7 +33,7 @@ export function usePaintLab(paint: PaintState, docks: PaintDockLayout): void {
       paint.chooseCreateTool(kind);
       return paint.beginPending(made, null, source);
     };
-    exposePaintLab({
+    exposePaintLab({ code: codeLabOps(paint.code, found?.proto.engine === 'code' ? found.proto : null),
       state: () => ({
         proto: scene.current,
         kind: scene.found?.proto.kind ?? null,

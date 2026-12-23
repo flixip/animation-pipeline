@@ -85,7 +85,7 @@ export function usePaintCode(proto: CodeProto | null, root: string | null, fpsIn
     selectInstance: interaction.select, clearSelection: interaction.clear, toggleEvent: interaction.toggle,
     ...ops,
     playback: play.playback, durations: play.durations, notice: play.notice,
-    setProp, trigger, resetProps,
+    setProp, trigger, resetProps, cancelPlayback: play.cancelPlayback,
     setActionDur: play.setActionDur, frameCountOf: play.frameCountOf,
     saving: custom.saving, actionError: custom.actionError, clearActionError: custom.clearActionError,
     saveCustomAction: custom.saveCustomAction, deleteCustomAction: custom.deleteCustomAction,

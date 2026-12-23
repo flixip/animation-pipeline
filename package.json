@@ -11,6 +11,7 @@
     "check:types": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.host.json --noEmit",
     "gate:self": "node tools/check-layers.mjs --self-test && node tools/check-size.mjs --self-test && node tools/check-migrate.mjs --self-test",
     "init": "node tools/init.mjs",
+    "scaffold:code": "node tools/scaffold-code.mjs",
     "test": "vitest run"
   },
   "dependencies": {
