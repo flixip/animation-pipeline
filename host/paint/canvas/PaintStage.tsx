@@ -49,7 +49,13 @@ export function PaintStage(props: PaintStageProps) {
   }
   if (found.proto.engine !== 'fig') {
     return found.proto.engine === 'code' ? (
-      <PaintCodeStage proto={found.proto} code={props.code ?? null} />
+      <PaintCodeStage
+        proto={found.proto}
+        code={props.code ?? null}
+        fitKey={props.fitKey}
+        showGrid={props.showGrid}
+        showAxes={props.showAxes}
+      />
     ) : (
       <main className="stage" data-testid="paint-stage">
         <p className="note">「{found.proto.kind}」是 host 素材：这一页不支持预览。</p>

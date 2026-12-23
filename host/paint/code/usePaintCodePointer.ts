@@ -1,8 +1,10 @@
-// 绘画区程序化实例画布的指针分派：把拖拽 / 滚轮 / 点击换算成素材局部坐标，交给 Material.bindings 事件时计算。
-import { useEffect, useRef, useState } from 'react';
+// 绘画区程序化实例画布的指针分派：把拖拽 / 点击换算成素材局部坐标，交给 Material.bindings 事件时计算。
+// 画布平移 / 缩放由 CanvasViewport 管；滚轮在 bbox 内由 PaintCodeStage 先交给素材 wheel 绑定。
+import { useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import type { DragEventInput, PointerSpace } from '../../../contract/types.ts';
-import type { PaintCodeFit } from './paint-code-frame.ts';
+import type { DragEventInput } from '../../../contract/types.ts';
+import { codeLocalOf } from './paint-code-frame.ts';
+import type { PaintCodeFrameInfo } from './paint-code-frame.ts';
 import type { PaintCodeState } from './usePaintCode.ts';
 
 interface DragState {
@@ -17,40 +19,19 @@ interface DragState {
 interface Latest {
   readonly code: PaintCodeState | null;
   readonly active: boolean;
-  readonly fit: PaintCodeFit | null;
+  readonly frameRef: RefObject<PaintCodeFrameInfo | null>;
 }
-
-const cssLocal = (clientX: number, clientY: number, rect: DOMRect, fit: PaintCodeFit): PointerSpace => ({
-  x: (clientX - rect.left - fit.originX) / fit.scale,
-  y: (clientY - rect.top - fit.originY) / fit.scale,
-  w: fit.box.w,
-  h: fit.box.h,
-});
 
 export function usePaintCodePointer(
   code: PaintCodeState | null,
   active: boolean,
-  fit: PaintCodeFit | null,
   canvasRef: RefObject<HTMLCanvasElement | null>,
+  frameRef: RefObject<PaintCodeFrameInfo | null>,
 ) {
   const dragRef = useRef<DragState | null>(null);
   const [dragging, setDragging] = useState(false);
-  const latest = useRef<Latest>({ code, active, fit });
-  latest.current = { code, active, fit };
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas === null) return;
-    const onWheel = (event: WheelEvent): void => {
-      const cur = latest.current;
-      if (!cur.active || cur.code === null || cur.fit === null || !cur.code.hasWheel) return;
-      event.preventDefault();
-      const point = cssLocal(event.clientX, event.clientY, canvas.getBoundingClientRect(), cur.fit);
-      cur.code.wheelBy({ ...point, deltaX: event.deltaX, deltaY: event.deltaY });
-    };
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onWheel);
-  }, [canvasRef]);
+  const latest = useRef<Latest>({ code, active, frameRef });
+  latest.current = { code, active, frameRef };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
     if (event.button !== 0 || !active) return;
@@ -76,10 +57,12 @@ export function usePaintCodePointer(
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >= 3) {
       drag.moved = true;
     }
-    if (!drag.moved || code?.hasDrag !== true || fit === null) return;
-    const point = cssLocal(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), fit);
+    const frame = latest.current.frameRef.current;
+    const codeNow = latest.current.code;
+    if (!drag.moved || codeNow?.hasDrag !== true || frame === null) return;
+    const point = codeLocalOf(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), frame);
     const input: DragEventInput = { ...point, dx, dy };
-    code.dragBy(input);
+    codeNow.dragBy(input);
   };
 
   const finish = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled: boolean): void => {
@@ -87,9 +70,11 @@ export function usePaintCodePointer(
     if (drag === null || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setDragging(false);
-    if (cancelled || drag.moved || code?.hasClickAction !== true || fit === null) return;
-    const point = cssLocal(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), fit);
-    code.clickAt(point);
+    const frame = latest.current.frameRef.current;
+    const codeNow = latest.current.code;
+    if (cancelled || drag.moved || codeNow?.hasClickAction !== true || frame === null) return;
+    const point = codeLocalOf(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(), frame);
+    codeNow.clickAt(point);
   };
 
   return {

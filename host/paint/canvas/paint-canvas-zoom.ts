@@ -10,11 +10,13 @@ export function useCanvasZoom(
   viewRef: { current: Viewport | null },
   edit: boolean,
   repaint: () => void,
+  onWheelCapture?: (event: WheelEvent) => boolean,
 ): void {
   useEffect(() => {
     const el = ref.current;
     if (el === null) return;
     const wheel = (event: WheelEvent): void => {
+      if (onWheelCapture?.(event) === true) return;
       const fit = fitRef.current;
       if (fit === null) return;
       event.preventDefault();
@@ -39,5 +41,5 @@ export function useCanvasZoom(
       el.removeEventListener('wheel', wheel);
       el.removeEventListener('dblclick', double);
     };
-  }, [edit]);
+  }, [edit, onWheelCapture]);
 }

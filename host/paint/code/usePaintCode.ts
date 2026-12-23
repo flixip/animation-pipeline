@@ -1,5 +1,5 @@
 // 绘画区程序化实例的会话态：加载 Material、属性现值、事件时计算绑定、动作试播（委托给 playback 子 hook）。
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Prototype } from '../../../contract/schema/prototype.ts';
 import type { ActionParams } from '../../../contract/types.ts';
 import { targetOf } from '../../open-project.ts';
@@ -9,6 +9,8 @@ import { useCodeCustomActions } from './useCodeCustomActions.ts';
 import { usePaintCodeOps } from './usePaintCodeOps.ts';
 import { usePaintCodePlayback } from './usePaintCodePlayback.ts';
 import { usePaintCodeSession } from './usePaintCodeSession.ts';
+import { CODE_OBJECT_FIELDS, DEFAULT_CODE_OBJECT, clampObjectField } from './paint-code-object.ts';
+import type { PaintCodeObjectState } from './paint-code-object.ts';
 
 type CodeProto = Extract<Prototype, { engine: 'code' }>;
 
@@ -23,6 +25,14 @@ export function usePaintCode(proto: CodeProto | null, root: string | null, fpsIn
   const loading = proto !== null && loaded.loading.has(proto.kind);
   const loadError = proto === null ? null : loaded.errors.get(proto.kind) ?? null;
   const session = usePaintCodeSession(material, root);
+  const [object, setObject] = useState<PaintCodeObjectState>(DEFAULT_CODE_OBJECT);
+  useEffect(() => { setObject(DEFAULT_CODE_OBJECT); }, [proto?.kind, root]);
+  const setObjectField = useCallback((id: keyof PaintCodeObjectState, value: number): void => {
+    const field = CODE_OBJECT_FIELDS.find((item) => item.id === id);
+    if (field === undefined) return;
+    setObject((prev) => ({ ...prev, [id]: clampObjectField(field, value) }));
+  }, []);
+  const resetObject = useCallback((): void => setObject(DEFAULT_CODE_OBJECT), []);
   const play = usePaintCodePlayback(material, fps, session.propsRef, session.applyProps);
   const custom = useCodeCustomActions(proto, material);
 
@@ -71,6 +81,7 @@ export function usePaintCode(proto: CodeProto | null, root: string | null, fpsIn
 
   return {
     material, loading, loadError, props: session.props, state: session.boundary, fps,
+    object, setObjectField, resetObject,
     ...ops,
     playback: play.playback, durations: play.durations, notice: play.notice,
     setProp, trigger, resetProps,

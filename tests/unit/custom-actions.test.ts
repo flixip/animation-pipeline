@@ -92,6 +92,16 @@ describe('proto.json · customActions 形状', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.errors[0]?.path).toContain('customActions[0].expr');
   });
+
+  it('新式包装轨道用 keys 关键帧；from/to 与 keys 互斥、时间必须递增', () => {
+    const keys = [{ t: 0, v: 0 }, { t: 0.5, v: 100 }, { t: 1, v: 40 }];
+    const ok = parseWith([{ ...wave, dur: 1, tracks: [{ prop: 'yaw', keys }] }]);
+    expect(ok.ok, ok.ok ? '' : JSON.stringify(ok.errors)).toBe(true);
+    const both = parseWith([{ ...wave, tracks: [{ prop: 'yaw', keys, from: 0, to: 1 }] }]);
+    expect(both.ok).toBe(false);
+    const unordered = parseWith([{ ...wave, tracks: [{ prop: 'yaw', keys: [{ t: 0.5, v: 0 }, { t: 0.5, v: 1 }] }] }]);
+    expect(unordered.ok).toBe(false);
+  });
 });
 
 describe('运行时 · customActions 编译成 ActionWrap', () => {
@@ -122,6 +132,26 @@ describe('运行时 · customActions 编译成 ActionWrap', () => {
     expect(bake.tracks.yaw?.at(-1)).toEqual({ t: 1, v: 100 });
     expect(bake.tracks.pitch?.[0]).toEqual({ t: 0, v: 10 });
     expect(bake.tracks.pitch?.at(-1)).toEqual({ t: 1, v: 50 });
+  });
+
+  it('关键帧包装按段插值，烘焙与 clip 使用同一套采样', () => {
+    const proto = parsedProto([{
+      ...wave, dur: 1, easing: 'linear',
+      tracks: [{ prop: 'yaw', keys: [{ t: 0, v: 0 }, { t: 0.5, v: 100 }, { t: 1, v: 40 }] }],
+    }]);
+    const action = createCode(proto, moduleWithControls()).actions[0]!;
+    expect(evalAction(action, 0, {}).yaw).toBe(0);
+    expect(evalAction(action, 0.25, {}).yaw).toBe(50);
+    expect(evalAction(action, 0.5, {}).yaw).toBe(100);
+    expect(evalAction(action, 0.75, {}).yaw).toBe(70);
+    expect(evalAction(action, 1, {}).yaw).toBe(40);
+    const bake = bakeAction(action, { yaw: 0 }, 4);
+    expect(bake.tracks.yaw?.map((key) => key.v)).toEqual([0, 50, 100, 70, 40]);
+  });
+
+  it('关键帧超出 dur 在加载期拒绝', () => {
+    const bad = parsedProto([{ ...wave, dur: 1, tracks: [{ prop: 'yaw', keys: [{ t: 0, v: 0 }, { t: 1.2, v: 1 }] }] }]);
+    expect(() => createCode(bad, moduleWithControls())).toThrow(/超出动作时长/);
   });
 
   it('与固有动作共存；引用未声明 / 离散属性或与固有动作重名都在加载期拒', () => {

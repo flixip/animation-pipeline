@@ -30,6 +30,8 @@ export interface CanvasViewportProps {
   readonly onLeave?: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
   readonly onDoubleClick?: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
   readonly onContextMenu?: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
+  /** 滚轮先过这里：返回 true 表示已消费（如素材滚轮绑定命中 bbox），不再缩放画布。 */
+  readonly onWheelCapture?: (event: WheelEvent) => boolean;
 }
 
 interface PanDrag {
@@ -42,7 +44,7 @@ export function CanvasViewport(props: CanvasViewportProps) {
   const { testId, ariaLabel, cursor = 'default', canvasRef, viewRef, fitRef, repaint,
     spaceRef, leftPan = false, resetOnDoubleClick = true } = props;
   const panRef = useRef<PanDrag | null>(null);
-  useCanvasZoom(canvasRef, fitRef, viewRef, resetOnDoubleClick === false, repaint);
+  useCanvasZoom(canvasRef, fitRef, viewRef, resetOnDoubleClick === false, repaint, props.onWheelCapture);
 
   const down = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
     if (props.onBeforePan?.(event) === true) return;

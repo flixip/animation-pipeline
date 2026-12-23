@@ -7,13 +7,45 @@ import { z } from 'zod';
 export const CustomActionEasingSchema = z.enum(['linear', 'inOut']);
 export type CustomActionEasing = z.infer<typeof CustomActionEasingSchema>;
 
+export const CustomActionKeySchema = z
+  .object({
+    t: z.number().finite().min(0, '关键帧时间不能为负'),
+    v: z.number().finite(),
+  })
+  .strict();
+export type CustomActionKey = z.infer<typeof CustomActionKeySchema>;
+
 export const CustomActionTrackSchema = z
   .object({
     prop: z.string().min(1, '属性 id 不能为空'),
-    from: z.number().finite(),
-    to: z.number().finite(),
+    /** 新式：包装即关键帧（局部秒，0..dur）。 */
+    keys: z.array(CustomActionKeySchema).min(1, '属性轨道至少一个关键帧').optional(),
+    /** 旧式 from → to：读取兼容，保存时转换成 keys。 */
+    from: z.number().finite().optional(),
+    to: z.number().finite().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((track, ctx) => {
+    const hasKeys = track.keys !== undefined;
+    const hasRange = track.from !== undefined || track.to !== undefined;
+    if (hasKeys && hasRange) {
+      ctx.addIssue({ code: 'custom', path: ['keys'], message: '轨道要么写 keys，要么写 from/to，不能同时写' });
+      return;
+    }
+    if (!hasKeys && (track.from === undefined || track.to === undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['keys'], message: '轨道要写 keys，或同时写 from 与 to' });
+      return;
+    }
+    if (track.keys !== undefined) {
+      for (let i = 1; i < track.keys.length; i += 1) {
+        const prev = track.keys[i - 1];
+        const cur = track.keys[i];
+        if (prev !== undefined && cur !== undefined && cur.t <= prev.t) {
+          ctx.addIssue({ code: 'custom', path: ['keys', i, 't'], message: `关键帧时间必须严格递增：${cur.t} 没有大于前一帧 ${prev.t}` });
+        }
+      }
+    }
+  });
 
 export const CustomActionSchema = z
   .object({

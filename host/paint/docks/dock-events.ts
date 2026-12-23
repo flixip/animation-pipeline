@@ -69,7 +69,7 @@ const RIG_DOCKS = ['rigtree', 'rig', 'pose', 'weight'] as const;
  */
 function applyDocks(layout: PaintDockLayout, s: DockEventState): void {
   if (s.codeKind !== null) {
-    // 程序化实例只有基础属性 / 动作 / 操作提示三张专用坞；开合由专门事件和用户手动控制。
+    // 程序化实例只有基础属性 / 对象状态 / 动作 / 操作提示四张专用坞；开合由专门事件和用户手动控制。
     layout.close('shape');
     layout.close('selection');
     for (const id of EDIT_DOCKS) layout.close(id);
@@ -161,6 +161,7 @@ export function useDockEvents(layout: PaintDockLayout, state: DockEventState): v
     if (state.codeKind !== null && codeRef.current !== state.codeKind) {
       codeRef.current = state.codeKind;
       layout.open('code-base');
+      layout.open('code-object');
       layout.open('code-actions');
       layout.open('code-hints');
       return;

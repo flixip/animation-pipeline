@@ -9,7 +9,7 @@ import type {
   PropertyDefs,
   PropertySpec,
 } from '../../contract/types.ts';
-import type { CustomActionDef, CustomActionEasing } from '../../contract/schema/custom-actions.ts';
+import type { CustomActionDef, CustomActionEasing, CustomActionKey, CustomActionTrack } from '../../contract/schema/custom-actions.ts';
 import { lerp } from '../time.ts';
 
 const PROPERTY_KEYS = new Set([
@@ -306,9 +306,40 @@ const EASINGS: Record<CustomActionEasing, (t: number) => number> = {
   inOut: (t) => 0.5 - 0.5 * Math.cos(Math.PI * t),
 };
 
+/** 把一条轨道归一成关键帧：旧式 from → to 等价于首尾两帧（0 / dur）。 */
+function trackKeysOf(track: CustomActionTrack, dur: number, where: string): readonly CustomActionKey[] {
+  if (track.keys !== undefined) {
+    for (const key of track.keys) {
+      if (key.t < 0 || key.t > dur + 1e-9) {
+        throw new Error(`${where} 的 "${track.prop}" 关键帧 t=${key.t} 超出动作时长 ${dur}s`);
+      }
+    }
+    return track.keys;
+  }
+  return [{ t: 0, v: track.from ?? 0 }, { t: dur, v: track.to ?? 0 }];
+}
+
+/** 关键帧分段插值：越界取端点，段内按动作 easing 缓动。 */
+function sampleTrackKeys(keys: readonly CustomActionKey[], time: number, ease: (t: number) => number): number {
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  if (first === undefined) return 0;
+  if (last === undefined || keys.length === 1 || time <= first.t) return first.v;
+  if (time >= last.t) return last.v;
+  for (let i = 1; i < keys.length; i += 1) {
+    const a = keys[i - 1];
+    const b = keys[i];
+    if (a === undefined || b === undefined || time > b.t) continue;
+    const span = b.t - a.t;
+    const p = span <= 0 ? 1 : (time - a.t) / span;
+    return lerp(a.v, b.v, ease(p));
+  }
+  return last.v;
+}
+
 /**
  * `proto.json` 的 customActions → 与固有动作同形的 ActionWrap。
- * 固定 from → to（arch-7 7.3 的 mix(from,to,ease(t))）；校验属性连续与 id 不冲突。
+ * 包装即关键帧（旧 from → to 读取兼容成首尾两帧）；校验属性连续、关键帧时长与 id 冲突。
  */
 export function assertCustomActions(
   raw: readonly CustomActionDef[] | undefined,
@@ -323,15 +354,16 @@ export function assertCustomActions(
     if (ids.has(def.id)) throw new Error(`${at} 与前面的动作重名："${def.id}"`);
     ids.add(def.id);
     const writes: string[] = [];
+    const tracks: { readonly prop: string; readonly keys: readonly CustomActionKey[] }[] = [];
     for (const track of def.tracks) {
       const prop = properties[track.prop];
       if (prop === undefined) throw new Error(`${at} 引用了未声明的属性 "${track.prop}"`);
       if (!prop.continuous) throw new Error(`${at} 写了离散属性 "${track.prop}"：动作包装只输出连续属性`);
       if (writes.includes(track.prop)) throw new Error(`${at} 重复写了属性 "${track.prop}"`);
       writes.push(track.prop);
+      tracks.push({ prop: track.prop, keys: trackKeysOf(track, def.dur, at) });
     }
     const ease = EASINGS[def.easing];
-    const tracks = def.tracks.map((track) => ({ prop: track.prop, from: track.from, to: track.to }));
     return {
       id: def.id,
       label: def.label,
@@ -340,7 +372,8 @@ export function assertCustomActions(
       writes,
       expr: (t) => {
         const out: Record<string, number> = {};
-        for (const track of tracks) out[track.prop] = lerp(track.from, track.to, ease(t));
+        const time = Math.max(0, Math.min(1, t)) * def.dur;
+        for (const track of tracks) out[track.prop] = sampleTrackKeys(track.keys, time, ease);
         return out;
       },
     };
