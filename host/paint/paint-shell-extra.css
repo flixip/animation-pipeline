@@ -1785,39 +1785,90 @@ html {
 .wrap.studio .docks[data-mode='code'] #code-properties .row {
   margin: 6px 0;
 }
-.part-bind-sect .skbound-head.code-actions-head {
+.dock[data-dock='code-base'] .dock-sect-b {
+  margin-top: 8px;
+}
+.dock[data-dock='code-base'] .dock-sect-b > .part-bind-sect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dock[data-dock='code-base'] .part-bind-sect > .note {
+  margin: 0;
+}
+/* 顶部「动作」dock 入口：新建动作 / 编辑动作并排；点编辑动作在下方级联可编辑动作按钮。 */
+.code-action-menu-btns {
+  display: flex;
+  gap: 8px;
+}
+.code-action-entry {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid #34455c;
+  border-radius: 6px;
+  background: #1d2838;
+  color: #c3d4e8;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.code-action-entry.is-primary {
+  border-color: #3b5879;
+  background: #2c4664;
+  color: #e4effc;
+}
+.code-action-entry:hover:not(:disabled),
+.code-action-entry[aria-expanded='true'] {
+  border-color: #45607f;
+  background: #2c405a;
+  color: #e6f0fb;
+}
+.code-action-entry:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.code-action-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.code-action-pick-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  margin: 0 0 8px;
-  padding: 0;
-  font-size: 10px;
-  letter-spacing: .08em;
-  color: #8b96a5;
-  text-transform: none;
-}
-.code-new-action {
-  flex: none;
-  height: 22px;
-  padding: 0 7px;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid #34455c;
-  border-radius: 5px;
+  border-radius: 6px;
   background: #1d2838;
-  color: #b9cbe2;
+  color: #d3e1f1;
   font: inherit;
-  font-size: 10px;
-  line-height: 1.5;
+  font-size: 11px;
+  text-align: left;
   cursor: pointer;
 }
-.code-new-action:hover:not(:disabled) {
-  background: #263549;
+.code-action-pick-btn:hover {
   border-color: #45607f;
-  color: #e6f0fb;
+  background: #263a52;
+  color: #eef5fd;
 }
-.code-new-action:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.code-action-pick-btn em {
+  flex: none;
+  color: #6d7887;
+  font-size: 9.5px;
+  font-style: normal;
+  letter-spacing: .04em;
+}
+.code-action-empty {
+  margin: 8px 0 0;
+  font-size: 10px;
+  line-height: 1.55;
+  color: #7f8b9a;
 }
 .code-action {
   padding: 9px 10px 8px;

@@ -51,7 +51,7 @@ export interface PaintCodeActionDraft {
   readonly forget: (id: string) => void;
 }
 
-/** 草稿控制器：挂在 PaintCodeDock 上，供顶部「创建」、动作行编辑与属性 dock 同步共用。 */
+/** 草稿控制器：挂在 PaintCodeDock 上，供顶部「动作」入口、动作行编辑与属性 dock 同步共用。 */
 export function usePaintCodeActionDraft(
   proto: CodeProto,
   material: Material | null,
@@ -61,17 +61,10 @@ export function usePaintCodeActionDraft(
   const [draft, rawDispatch] = useReducer(reduceDraft, null as DraftState);
   const [editing, setEditing] = useState<DraftEditing | null>(null);
   const open = layout.isOpen('code-create');
-  const currentProps = code.props;
   const dispatch = useCallback((action: ActionEditorAction) => { rawDispatch(action); }, [rawDispatch]);
 
-  // 顶部「创建」把 dock 打开时自动开一份新草稿（0s 帧先记录属性 dock 当前状态）。
-  useEffect(() => {
-    if (!open || editing !== null || material === null) return;
-    rawDispatch({ type: 'load', initial: null, material, current: currentProps });
-    setEditing({ id: nextCustomId(material.actions), initial: null });
-  }, [open, editing, material, currentProps, rawDispatch]);
-
-  // 切换程序化素材时丢掉上一件的草稿并收起创建动作 dock。
+  // 打开「动作」dock 先停在入口（新建动作 / 编辑动作），只有点了入口才载入草稿。
+  // 切换程序化素材时丢掉上一件的草稿并收起动作 dock。
   const protoKey = `${proto.file ?? ''}|${proto.kind}`;
   const protoRef = useRef(protoKey);
   useEffect(() => {
@@ -99,11 +92,11 @@ export function usePaintCodeActionDraft(
     layout.open('code-create');
   }, [code, layout, material, proto.customActions, rawDispatch]);
 
+  // 保存 / 取消编辑器后回到动作 dock 的入口视图（dock 保持打开）。
   const close = useCallback(() => {
     code.clearActionError();
     setEditing(null);
-    layout.close('code-create');
-  }, [code, layout]);
+  }, [code]);
 
   const syncLive = useCallback((values: Readonly<Record<string, number>>) => {
     if (editing === null) return;
@@ -113,9 +106,8 @@ export function usePaintCodeActionDraft(
   const forget = useCallback((id: string) => {
     if (editing?.id !== id) return;
     setEditing(null);
-    layout.close('code-create');
-  }, [editing, layout]);
+  }, [editing]);
 
-  const title = editing?.initial === null || editing === null ? '创建动作' : '编辑动作';
+  const title = editing === null ? '动作' : editing.initial === null ? '创建动作' : '编辑动作';
   return { editing, state: draft, open, title, dispatch, openNew, openEdit, close, syncLive, forget };
 }

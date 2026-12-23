@@ -1,5 +1,5 @@
-// 绘画区右栏「动作」分区：固有动作只读试播；自定义包装可试播、编辑、删除、新建。
-// 新建 / 编辑都交给独立的「创建动作」dock，这里只列表与入口。
+// 绘画区「属性」dock 内的动作分区：内置动作只读试播；自定义包装可试播、编辑、删除。
+// 新建入口在顶部「动作」dock 的入口视图（新建动作 / 编辑动作），这里只列动作。
 import { useState } from 'react';
 import type { Prototype } from '../../../contract/schema/prototype.ts';
 import type { ActionParams, ActionParamValue, ActionWrap, Material } from '../../../contract/types.ts';
@@ -80,12 +80,11 @@ export interface PaintCodeActionsProps {
   readonly proto: CodeProto;
   readonly code: PaintCodeState;
   readonly material: Material;
-  readonly onNew: () => void;
   readonly onEdit: (action: ActionWrap) => void;
   readonly onDeleted: (id: string) => void;
 }
 
-export function PaintCodeActions({ proto, code, material, onNew, onEdit, onDeleted }: PaintCodeActionsProps) {
+export function PaintCodeActions({ proto, code, material, onEdit, onDeleted }: PaintCodeActionsProps) {
   const actions = material.actions;
   const customDefs = proto.customActions ?? [];
   const customIds = new Set(customDefs.map((item) => item.id));
@@ -97,18 +96,6 @@ export function PaintCodeActions({ proto, code, material, onNew, onEdit, onDelet
 
   return (
     <div className="part-bind-sect" data-testid="code-actions">
-      <div className="skbound-head code-actions-head">
-        <span>共 {actions.length} 个</span>
-        <button
-          type="button"
-          className="code-new-action"
-          data-testid="code-new-action"
-          disabled={code.saving || code.playback !== null}
-          onClick={onNew}
-        >
-          ＋ 新建包装
-        </button>
-      </div>
       {actions.length === 0 ? <p className="note">没有声明动作包装。</p> : null}
       {actions.map((action) => (
         <ActionRow

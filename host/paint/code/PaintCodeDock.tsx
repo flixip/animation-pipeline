@@ -1,12 +1,13 @@
-// 绘画区程序化实例的右坞：对象 / 属性 / 创建动作 / 动作 / 事件五张独立可关的浮层 dock。
-// 属性只在「属性」dock 编辑；「创建动作」dock 记录属性 dock 当前状态，不再写第二份属性。
+// 绘画区程序化实例的右坞：对象（视窗）/ 属性（属性 + 动作 / 事件分区）/ 动作（新建、编辑入口与编辑器）。
+// 属性只在「属性」dock 编辑；动作 dock 记录属性 dock 当前状态，不再写第二份属性。
 import type { Prototype } from '../../../contract/schema/prototype.ts';
-import type { Material, PropertySpec } from '../../../contract/types.ts';
+import type { PropertySpec } from '../../../contract/types.ts';
 import { clampPropertyValue, resolvePropertyDefaults } from '../../../runtime/action-wrap.ts';
 import { DockFrame } from '../../components/dock/DockFrame.tsx';
+import { DockSection } from '../../components/dock/DockSection.tsx';
 import { Field } from '../../components/ui/Field.tsx';
 import { NumField } from '../../clip/NumField.tsx';
-import { PaintCodeActionEditor } from './PaintCodeActionEditor.tsx';
+import { PaintCodeActionDock } from './PaintCodeActionDock.tsx';
 import { PaintCodeActions } from './PaintCodeActions.tsx';
 import { CODE_OBJECT_FIELDS } from './paint-code-object.ts';
 import type { PaintCodeObjectState } from './paint-code-object.ts';
@@ -48,6 +49,10 @@ function PropRow({ id, spec, code, onLive }: PropRowProps) {
   );
 }
 
+function eventCountOf(code: PaintCodeState): number {
+  return [code.hasClickAction, code.hasDrag, code.hasWheel].filter(Boolean).length;
+}
+
 function EventToggles({ code }: { readonly code: PaintCodeState }) {
   const events: readonly { id: CodePointerEvent; label: string; available: boolean }[] = [
     { id: 'click', label: '点击', available: code.hasClickAction },
@@ -57,10 +62,6 @@ function EventToggles({ code }: { readonly code: PaintCodeState }) {
   const available = events.filter((item) => item.available);
   return (
     <div className="code-event-section" data-testid="code-events">
-      <div className="code-event-head">
-        <strong>鼠标事件</strong>
-        <span className="muted">{code.selected ? 'bbox 内生效' : '先选中实例'}</span>
-      </div>
       {available.length === 0 ? (
         <p className="note">素材没有声明鼠标事件绑定。</p>
       ) : (
@@ -159,11 +160,12 @@ interface PropertyDockProps {
   readonly props: readonly (readonly [string, PropertySpec])[];
   readonly status: string | null;
   readonly legacyPlain: boolean;
-  readonly onLive: (values: Readonly<Record<string, number>>) => void;
+  readonly draft: PaintCodeActionDraft;
   readonly onReset: () => void;
 }
 
-function CodePropertyDock({ proto, code, props, status, legacyPlain, onLive, onReset }: PropertyDockProps) {
+function CodePropertyDock({ proto, code, props, status, legacyPlain, draft, onReset }: PropertyDockProps) {
+  const material = code.material;
   return (
     <DockFrame id="code-base" title="属性" summary={proto.kind}>
       {status !== null ? <p className="note bad" data-testid="code-load-status">{status}</p> : null}
@@ -176,14 +178,14 @@ function CodePropertyDock({ proto, code, props, status, legacyPlain, onLive, onR
           <p className="note">素材：{proto.kind} · 本页只做静态预览，不写盘。</p>
         </>
       ) : null}
-      {code.material === null || legacyPlain ? null : (
+      {material === null || legacyPlain ? null : (
         <>
           {!code.selected ? (
             <p className="note code-select-hint" data-testid="code-base-hint">先点击画布中的实例 bbox 选中，再调属性。</p>
           ) : null}
           <div data-testid="code-properties">
             {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
-            {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} onLive={onLive} />)}
+            {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} onLive={draft.syncLive} />)}
           </div>
           <div className="code-reset-row">
             <button
@@ -196,36 +198,21 @@ function CodePropertyDock({ proto, code, props, status, legacyPlain, onLive, onR
               复位属性与时长
             </button>
           </div>
+          <DockSection title="动作" count={material.actions.length} defaultOpen={false} testId="code-prop-actions">
+            <PaintCodeActions
+              proto={proto}
+              code={code}
+              material={material}
+              onEdit={draft.openEdit}
+              onDeleted={draft.forget}
+            />
+          </DockSection>
+          <DockSection title="事件" count={eventCountOf(code)} defaultOpen={false} testId="code-prop-events">
+            <EventToggles code={code} />
+            <BindingHints proto={proto} code={code} />
+          </DockSection>
         </>
       )}
-    </DockFrame>
-  );
-}
-
-interface CreateDockProps {
-  readonly material: Material | null;
-  readonly code: PaintCodeState;
-  readonly draft: PaintCodeActionDraft;
-}
-
-function CodeCreateDock({ material, code, draft }: CreateDockProps) {
-  const editing = draft.editing;
-  const state = draft.state;
-  if (material === null || editing === null || state === null) return null;
-  return (
-    <DockFrame id="code-create" title={draft.title} summary={editing.id}>
-      {draft.open ? (
-        <PaintCodeActionEditor
-          key={`${editing.id}:${editing.initial === null ? 'new' : 'edit'}`}
-          id={editing.id}
-          initial={editing.initial}
-          material={material}
-          code={code}
-          state={state}
-          dispatch={draft.dispatch}
-          onDone={draft.close}
-        />
-      ) : null}
     </DockFrame>
   );
 }
@@ -260,27 +247,11 @@ function PaintCodeDockBody({ proto, code, layout }: BodyProps) {
         props={props}
         status={status}
         legacyPlain={legacyPlain}
-        onLive={draft.syncLive}
+        draft={draft}
         onReset={resetProps}
       />
-      <CodeCreateDock material={material} code={code} draft={draft} />
       {material !== null && !legacyPlain ? (
-        <>
-          <DockFrame id="code-actions" title="动作">
-            <PaintCodeActions
-              proto={proto}
-              code={code}
-              material={material}
-              onNew={draft.openNew}
-              onEdit={draft.openEdit}
-              onDeleted={draft.forget}
-            />
-          </DockFrame>
-          <DockFrame id="code-events" title="事件">
-            <EventToggles code={code} />
-            <BindingHints proto={proto} code={code} />
-          </DockFrame>
-        </>
+        <PaintCodeActionDock proto={proto} material={material} code={code} draft={draft} />
       ) : null}
     </>
   );

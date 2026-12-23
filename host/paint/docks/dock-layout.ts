@@ -34,8 +34,6 @@ export type PaintDockId =
   | 'add'
   | 'code-base'
   | 'code-object'
-  | 'code-actions'
-  | 'code-events'
   | 'code-create';
 
 /** 与 draw 的 `DOCK_DEF[id].group` 一一对应；不在表里的 = 不互斥。 */
@@ -87,13 +85,11 @@ export const CLIP_DOCK_MENU: readonly { readonly id: PaintDockId; readonly label
   { id: 'camera', label: '摄像机' },
 ];
 
-/** 程序化实例专用坞：对象（视窗）/ 属性（连续属性）/ 动作 / 事件 / 创建动作（独立草稿 dock）。 */
+/** 程序化实例专用坞：对象（视窗）/ 属性（连续属性 + 动作 / 事件分区）/ 动作（新建 / 编辑入口与编辑器）。 */
 export const CODE_DOCK_MENU: readonly { readonly id: PaintDockId; readonly label: string }[] = [
   { id: 'code-object', label: '对象' },
   { id: 'code-base', label: '属性' },
-  { id: 'code-actions', label: '动作' },
-  { id: 'code-events', label: '事件' },
-  { id: 'code-create', label: '创建' },
+  { id: 'code-create', label: '动作' },
 ];
 export const CODE_DOCK_IDS: readonly PaintDockId[] = CODE_DOCK_MENU.map((item) => item.id);
 

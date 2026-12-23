@@ -160,12 +160,10 @@ export function useDockEvents(layout: PaintDockLayout, state: DockEventState): v
   useEffect(() => {
     if (state.codeKind !== null && codeRef.current !== state.codeKind) {
       codeRef.current = state.codeKind;
-      // 对象 ↔ 属性互斥：默认展开属性；创建动作 dock 仅在顶部「创建」/ 动作行编辑时再开。
+      // 对象 ↔ 属性互斥：默认展开属性（内含动作 / 事件分区）；动作 dock 仅在顶部「动作」/ 动作行编辑时再开。
       layout.close('code-object');
       layout.close('code-create');
       layout.open('code-base');
-      layout.open('code-actions');
-      layout.open('code-events');
       return;
     }
     if (state.codeKind === null) codeRef.current = null;
