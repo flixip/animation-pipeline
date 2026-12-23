@@ -42,6 +42,7 @@ describe('layoutPropActionLanes', () => {
     expect(lanes[0]?.props).toEqual(['yaw']);
     expect(lanes[0]?.times).toEqual([0, 0.5, 1.5, 2.5]);
     expect(lanes[0]?.segments).toEqual([[0, 1.5]]);
+    expect(lanes[0]?.dots).toEqual([0, 0.5, 1.5]);
   });
 
   it('写不同属性的重叠动作排到两条并行动作带', () => {
@@ -74,6 +75,22 @@ describe('layoutPropActionLanes', () => {
     expect(lanes).toHaveLength(1);
     expect(lanes[0]?.times.at(-1)).toBe(3.5);
     expect(lanes[0]?.segments).toEqual([[0.5, 3.5]]);
+    expect(lanes[0]?.dots).toEqual([0.5, 2.5, 3.5]);
+  });
+
+  it('动作尾段值恒定但烘焙键提前停住：金线仍对齐动作起止帧，块首尾都有圆点', () => {
+    let clip = bakeCoreAction(clipOf(), 'cube', yawAct, 0.5, 30, 1);
+    clip = writeCorePropKey(clip, 'cube', 2, 'yaw', 0);
+    const tailAct: ActionWrap = {
+      id: 'yaw-tail', label: '尾段静止', dur: 1, lockDur: false, writes: ['yaw'],
+      expr: (t, base) => ({ yaw: (base.yaw ?? 0) + 10 * Math.min(t, 0.5) }),
+    };
+    clip = bakeCoreAction(clip, 'cube', tailAct, 2, 30, 1);
+    const lanes = layoutPropActionLanes(instOf(clip));
+    expect(lanes).toHaveLength(1);
+    expect(lanes[0]?.blocks.map((block) => [block.at, block.at + block.dur])).toEqual([[0.5, 1.5], [2, 3]]);
+    expect(lanes[0]?.segments).toEqual([[0.5, 3]]);
+    expect(lanes[0]?.dots).toEqual([0.5, 1.5, 2, 3]);
   });
 
   it('不同属性时间错开的动作可复用同一带，props 与时间并集合并', () => {

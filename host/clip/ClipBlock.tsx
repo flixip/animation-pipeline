@@ -206,13 +206,11 @@ function PropActionLane({
   readonly top: number;
   readonly locks: NonNullable<ClipInstance['frameLocks']>;
 }) {
-  const { blocks, segments } = lane;
-  // 菱形统一在全局帧行（每个时刻只有一颗）；属性金线只在小圆点标出自己活动段的端点。
-  const dotTimes = Array.from(new Set(segments.flatMap(([from, to]) => [from, to]))).sort((a, b) => a - b);
+  const { blocks, segments, dots } = lane;
 
   return (
     <div className="clip-tl-prop-lane" data-kind="props" data-action-lane={laneIndex} style={{ top, height: ACTION_H }}>
-      <PropKeyMarks segments={segments} dots={dotTimes} pps={pps} />
+      <PropKeyMarks segments={segments} dots={dots} pps={pps} />
       {blocks.map((block) => (
         <PropActionGroup key={block.id} block={block} laneIndex={laneIndex} pps={pps} locks={locks} />
       ))}
@@ -296,7 +294,7 @@ export function ClipBlock({
       {lanes.map((kind, laneIndex) => {
         const top = stackTop + extraTop + laneIndex * ACTION_ROW_H;
         if (kind === 'props') {
-          const lane = propLanes[propCursor] ?? { blocks: [], props: [], times: [], segments: [] };
+          const lane = propLanes[propCursor] ?? { blocks: [], props: [], times: [], segments: [], dots: [] };
           const index = propCursor;
           propCursor += 1;
           return (
