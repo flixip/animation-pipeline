@@ -45,24 +45,28 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
   const busy = code.playback !== null || code.saving;
   return (
     <div className="code-action" data-testid={`code-action-${action.id}`}>
-      <div className="btns">
+      <div className="code-action-top">
         <button
           type="button"
+          className="code-play-btn"
           data-testid={`code-play-${action.id}`}
           title={active ? '重新从头播放这个动作' : '按当前 dur 烘焙并试播这个动作'}
           onClick={() => code.trigger(action.id, params)}
         >
           {active ? `播放中 · ${code.playback?.label ?? action.label}` : `播放 · ${action.label}`}
         </button>
-        <NumField
-          testId={`code-dur-${action.id}`}
-          label="时长（s）"
-          value={dur}
-          step={0.1}
-          min={0.1}
-          disabled={action.lockDur || code.playback !== null}
-          onCommit={setDur}
-        />
+        <label className="code-dur" title="动作时长（秒）">
+          <span>时长</span>
+          <NumField
+            testId={`code-dur-${action.id}`}
+            value={dur}
+            step={0.1}
+            min={0.1}
+            disabled={action.lockDur || code.playback !== null}
+            onCommit={setDur}
+          />
+          <span className="code-dur-unit">s</span>
+        </label>
       </div>
       <ActionParamFields
         action={action}
@@ -71,12 +75,12 @@ function ActionRow({ action, code, custom, onEdit, onDelete }: ActionRowProps) {
         disabled={busy}
         testIdPrefix="code-param"
       />
-      <div className="row muted" data-testid={`code-frames-${action.id}`}>
+      <div className="code-action-meta" data-testid={`code-frames-${action.id}`}>
         <span>{custom ? '自定义 · ' : ''}{action.lockDur ? '锁定时长' : '可调时长'}</span>
         <b>{code.frameCountOf(action.id)} 帧 @{code.fps}fps</b>
       </div>
       {custom ? (
-        <div className="btns code-action-ops">
+        <div className="code-action-ops">
           <button type="button" data-testid={`code-edit-${action.id}`} disabled={busy} onClick={onEdit}>编辑</button>
           <button type="button" data-testid={`code-delete-${action.id}`} disabled={busy} onClick={onDelete}>删除</button>
         </div>

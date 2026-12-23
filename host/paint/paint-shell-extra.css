@@ -1734,16 +1734,90 @@ html {
   border-color: #4b7bab;
 }
 
-/* 13) 程序化实例 · 自定义动作包装（2026-12-22）：动作头加「新建」，行内加编辑/删除，内联表单贴右栏窄度。 */
+/* 13) 程序化实例右栏（2026-12-23 用户纠正「没占满右边」「要给文字让路」）：
+       code 素材的右坞不再浮在画布上压住图，改为占满右侧的独立侧栏（flex 子项，画布自动让出宽度，
+       图在剩余画布里居中=位移让路）；面板头标题左、素材名右对齐，动作行改为卡片式紧凑布局。 */
+.wrap.studio .docks[data-mode='code'] {
+  position: static;
+  flex: none;
+  align-self: stretch;
+  box-sizing: border-box;
+  width: 320px;
+  height: 100%;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  gap: 0;
+  border-left: 1px solid #242b35;
+  background: #171b22;
+  box-shadow: -8px 0 22px rgba(0, 0, 0, .16);
+  overflow-y: auto;
+  z-index: 4;
+  pointer-events: auto;
+}
+.wrap.studio .docks[data-mode='code']:not(:has(> .dock:not([hidden]))) {
+  display: none;
+}
+.wrap.studio .docks[data-mode='code'] .dock {
+  flex: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.wrap.studio .docks[data-mode='code'] .dock + .dock {
+  border-top: 1px solid #242b35;
+}
+.wrap.studio .docks[data-mode='code'] .dock-head {
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 8px 0 14px;
+  background: #1b2029;
+}
+.wrap.studio .docks[data-mode='code'] .dock-head > span:first-child {
+  flex: 0 0 auto;
+  letter-spacing: .08em;
+}
+.wrap.studio .docks[data-mode='code'] .dock-head > span.muted {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #6d7887;
+}
+.wrap.studio .docks[data-mode='code'] .dock-body {
+  padding: 12px 14px 18px;
+}
+.wrap.studio .docks[data-mode='code'] #code-properties {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #242b35;
+}
+.wrap.studio .docks[data-mode='code'] #code-properties .row {
+  margin: 6px 0;
+}
 .part-bind-sect .skbound-head.code-actions-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: #8b96a5;
+  text-transform: none;
 }
 .code-new-action {
   flex: none;
-  padding: 2px 7px;
+  height: 22px;
+  padding: 0 7px;
   border: 1px solid #34455c;
   border-radius: 5px;
   background: #1d2838;
@@ -1762,25 +1836,179 @@ html {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.code-action + .code-action {
-  margin-top: 6px;
+.code-action {
+  padding: 9px 10px 8px;
+  border: 1px solid #262e3a;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .018);
 }
-.code-action .row.muted {
-  margin: 2px 0 0;
+.code-action + .code-action {
+  margin-top: 8px;
+}
+.code-action-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-play-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid #3b5879;
+  border-radius: 6px;
+  background: #2c4664;
+  color: #e4effc;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.code-play-btn:hover:not(:disabled) {
+  background: #355578;
+  border-color: #4a6d94;
+}
+.code-play-btn:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.code-dur {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #7f8b9a;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.code-dur input[type='number'] {
+  box-sizing: border-box;
+  width: 46px;
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid #374252;
+  border-radius: 5px;
+  background: #11141a;
+  color: #dfe5ec;
+  font: inherit;
+  font-size: 11px;
+  text-align: center;
+}
+.code-dur input[type='number']:focus {
+  outline: none;
+  border-color: #3f6591;
+}
+.code-dur input[type='number']:disabled {
+  opacity: .5;
+}
+.code-dur-unit {
+  color: #6d7887;
   font-size: 10px;
 }
-.code-action .row.muted > span {
-  width: auto;
+.code-action .action-param-row {
+  margin: 7px 0 0;
+}
+.code-action .action-param-field select,
+.code-action .action-param-field input {
+  height: 24px;
+  max-width: 176px;
+  background: #141922;
+}
+.code-action-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: #7f8b9a;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.code-action-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-action-meta > b {
+  flex: none;
+  color: #9fb0c3;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .code-action-ops {
-  margin-top: 4px;
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+.code-action-ops button {
+  flex: 1;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #2f3a48;
+  border-radius: 5px;
+  background: #1d242e;
+  color: #a9b7c8;
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.code-action-ops button:hover:not(:disabled) {
+  background: #263240;
+  border-color: #40516a;
+  color: #e3edf8;
+}
+.code-action-ops button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.code-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.code-reset-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #34455c;
+  border-radius: 6px;
+  background: #1d2838;
+  color: #b9cbe2;
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.code-reset-btn:hover {
+  background: #263549;
+  border-color: #45607f;
+  color: #e6f0fb;
+}
+.code-hints {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #2a3442;
+}
+.code-hints .note {
+  margin: 3px 0 0;
+  font-size: 10px;
+  line-height: 1.55;
+  color: #7f8b9a;
+}
+.code-hints .note:last-child {
+  margin-top: 7px;
+  color: #6d7887;
 }
 .code-editor {
-  margin: 7px 0 8px;
-  padding: 7px 8px;
-  border: 1px solid #2b3544;
-  border-radius: 6px;
-  background: #161c24;
+  margin: 8px 0;
+  padding: 8px 9px;
+  border: 1px solid #2c3644;
+  border-radius: 7px;
+  background: #141922;
 }
 .code-editor-title {
   display: flex;

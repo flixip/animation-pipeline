@@ -91,8 +91,8 @@ export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; read
             {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} />)}
           </div>
           <PaintCodeActions proto={proto} code={code} material={material} />
-          <div className="btns">
-            <button type="button" data-testid="code-reset" onClick={code.resetProps}>复位属性与时长</button>
+          <div className="code-reset-row">
+            <button type="button" className="code-reset-btn" data-testid="code-reset" onClick={code.resetProps}>复位属性与时长</button>
           </div>
           <BindingHints proto={proto} code={code} />
         </>
