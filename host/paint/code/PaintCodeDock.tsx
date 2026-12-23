@@ -194,7 +194,7 @@ function CodePropertyDock({ proto, code, props, status, legacyPlain, draft, onRe
           <DockSection
             title="动作"
             count={material.actions.length}
-            help="播放按当前时长试播动作；自定义包装可编辑 / 删除。新建与编辑入口在顶部「动作」dock。"
+            help="点动作按钮展开时长 / 参数 / 帧数；点右下角「播放」才试播。自定义包装可编辑 / 删除，新建与编辑入口在顶部「动作」dock。"
             defaultOpen={false}
             testId="code-prop-actions"
           >
