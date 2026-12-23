@@ -9,7 +9,7 @@
 //   - 拖 ♦：挪关键帧（可跨帧，吸附块两端与标尺刻度；叠到已有帧上时右下角 toast 说明原因）；点 ♦ 选中并把播放头放到那一刻；
 //   - Esc 取消当前拖拽并回到起拖前；拖拽过程只 `preview()`（不写盘），松手才 `commit()`。
 // 缩放：打开/切片段默认 fit 到坞宽；Ctrl+滚轮锚指针缩放；按钮缩放锚播放头。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { ClipCore, ClipInstance } from '../../contract/schema/clip-core.ts';
 import { CoreEditError, moveCoreCameraKey } from '../app/core-edit.ts';
@@ -34,7 +34,8 @@ import { ClipFrameLockButton } from './ClipFrameLockButton.tsx';
 import type { ClipToastKind } from './ClipToast.tsx';
 import { ClipAudioRow } from '../components/clip/ClipAudioLane.tsx';
 import { ClipTimelinePlayhead } from './ClipTimelinePlayhead.tsx';
-import { useClipTimelineView } from './useClipTimelineView.ts';
+import { useTimelineTicks } from './TimelineTicks.tsx';
+import { CLIP_CONTENT_EXTRA, useClipTimelineView } from './useClipTimelineView.ts';
 
 export interface ClipTimelineProps {
   readonly clip: ClipCore;
@@ -191,7 +192,9 @@ export function ClipTimeline({
   const camDragRef = useRef<CamKeyDrag | null>(null);
   const snapTimerRef = useRef<number | null>(null);
   const pendingSnapCommitRef = useRef<(() => void) | null>(null);
-  const { pps, applyPps, fitToContent, leaveFit } = useClipTimelineView({ clip, t, scrollRef, contentRef });
+  const { pps, applyPps, fitToContent, leaveFit } = useClipTimelineView({ clip, t, scrollRef });
+  const ticks = useTimelineTicks(scrollRef, clip.duration, pps, { className: 'clip-tl-tick', spacing: 56 });
+  const layout = useMemo(() => resolveLanes(clip), [clip]);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dragView, setDragView] = useState<DragView | null>(null);
   const [dragHint, setDragHint] = useState<string | null>(null);
@@ -559,7 +562,8 @@ export function ClipTimeline({
       }
       const base = drag.last ?? drag.startClip;
       const raw = clamp(round4(drag.keyFrom + dx / drag.pps), 0, base.duration);
-      const targets = [...ticksOf(base.duration, drag.tickStep), ...beatTimes];
+      const radius = KEY_SNAP_PX / drag.pps + 0.001;
+      const targets = [...ticksOf(base.duration, drag.tickStep, raw - radius, raw + radius), ...beatTimes];
       const to = snapKeyTime(raw, targets, drag.pps);
       if (Math.abs(to - drag.keyNow) <= 1e-6) return;
       try {
@@ -608,11 +612,8 @@ export function ClipTimeline({
     camDragRef.current = drag;
   };
 
-  const step = tickStepFor(pps);
-  const ticks = ticksOf(clip.duration, step);
-  const width = xOf(clip.duration, pps) + 16;
+  const width = xOf(clip.duration, pps) + CLIP_CONTENT_EXTRA;
   const cameraKeys = clip.camera?.keys?.map((key) => key.t) ?? [];
-  const layout = resolveLanes(clip);
   const selectedInstance = selectedId === null ? undefined : clip.instances.find((item) => item.id === selectedId);
   const selectedAbs =
     cameraSelected && selectedCameraKey !== null
@@ -761,11 +762,7 @@ export function ClipTimeline({
                 title={`循环区间 ${range.start.toFixed(3)}–${range.end.toFixed(3)}s（循环拍点起，到同段下一拍 / 片尾）`}
               />
             ))}
-            {ticks.map((tick) => (
-              <span className="clip-tl-tick" key={tick} style={{ left: xOf(tick, pps) }}>
-                {tick % 1 === 0 ? `${tick}s` : `${tick}`}
-              </span>
-            ))}
+            {ticks}
             {beatTimes.map((beat) => {
               const isLoop = loopBeatTimes.some((time) => Math.abs(time - beat) <= 1e-4);
               return (

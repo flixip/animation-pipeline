@@ -6,20 +6,22 @@
 //   - 用户手动缩放 / 拖块改时长会退出适配态，拖到一半尺子不跳；
 //   - 普通竖向滚轮在有横向溢出时转横向滚动（长音频也能滚）。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { MutableRefObject, RefObject } from 'react';
 import type { ClipCore } from '../../contract/schema/clip-core.ts';
-import { clamp, xOf } from './clip-scale.ts';
+import { clamp } from './clip-scale.ts';
 import { fitTimelinePps } from './timeline-fit.ts';
 import { attachTimelineWheel } from './timeline-wheel.ts';
+import { TIMELINE_PAD_X, clampScrollLeft, zoomLeft } from './timeline-zoom.ts';
 
 export const CLIP_MIN_PPS = 0.5;
 export const CLIP_MAX_PPS = 400;
+/** 片段内轴内容块在时长宽度之外额外留出的右缘宽度（末端标签 / 块边框），适配时要一并扣掉。 */
+export const CLIP_CONTENT_EXTRA = 16;
 
 export interface ClipTimelineViewOptions {
   readonly clip: ClipCore;
   readonly t: number;
   readonly scrollRef: RefObject<HTMLDivElement | null>;
-  readonly contentRef: RefObject<HTMLDivElement | null>;
 }
 
 export interface ClipTimelineView {
@@ -29,9 +31,24 @@ export interface ClipTimelineView {
   readonly leaveFit: () => void;
 }
 
+interface ClipViewState {
+  readonly pps: number;
+  readonly scrollLeft: number;
+}
+
+interface ClipAutoFitOptions {
+  readonly clip: ClipCore;
+  readonly blockKey: string;
+  readonly fitPps: () => number;
+  readonly ppsRef: MutableRefObject<number>;
+  readonly autoFitRef: MutableRefObject<boolean>;
+  readonly applyView: (next: ClipViewState) => void;
+}
+
 function fitClipPps(clip: ClipCore, scrollRef: RefObject<HTMLDivElement | null>): number {
   const el = scrollRef.current;
-  const viewportW = el === null ? 760 : Math.max(200, el.clientWidth - 20);
+  const inset = TIMELINE_PAD_X * 2 + CLIP_CONTENT_EXTRA;
+  const viewportW = el === null ? 760 - inset : Math.max(1, el.clientWidth - inset);
   return fitTimelinePps({
     viewportW,
     duration: clip.duration,
@@ -41,42 +58,16 @@ function fitClipPps(clip: ClipCore, scrollRef: RefObject<HTMLDivElement | null>)
   });
 }
 
-function zoomedScrollLeft(
-  el: HTMLDivElement,
-  content: HTMLDivElement,
-  current: number,
-  next: number,
-  t: number,
-  clientX: number | undefined,
-  duration: number,
-): number {
-  let anchorX = clientX;
-  let anchorTime: number;
-  if (anchorX !== undefined) {
-    anchorTime = clamp((anchorX - content.getBoundingClientRect().left) / current, 0, duration);
-  } else {
-    const rect = el.getBoundingClientRect();
-    const px = xOf(t, current);
-    const inView = px >= el.scrollLeft && px <= el.scrollLeft + el.clientWidth;
-    anchorX = rect.left + (inView ? px - el.scrollLeft + 10 : el.clientWidth / 2);
-    anchorTime = inView ? t : clamp((el.scrollLeft + el.clientWidth / 2) / current, 0, duration);
-  }
-  const oldLeft = content.getBoundingClientRect().left;
-  return Math.max(0, el.scrollLeft + (oldLeft - (anchorX - anchorTime * next)));
-}
-
-export function useClipTimelineView({ clip, t, scrollRef, contentRef }: ClipTimelineViewOptions): ClipTimelineView {
-  const [pps, setPps] = useState(90);
-  const ppsRef = useRef(pps);
-  ppsRef.current = pps;
-  const tRef = useRef(t);
-  tRef.current = t;
-  const autoFitRef = useRef(true);
+/** 换片段 / clip 时长或块时长变化且仍在适配态时重新适配，并滚回左端。 */
+function useClipAutoFit({
+  clip,
+  blockKey,
+  fitPps,
+  ppsRef,
+  autoFitRef,
+  applyView,
+}: ClipAutoFitOptions): void {
   const seenRef = useRef<{ id: string; duration: number; blocks: string } | null>(null);
-
-  const blockKey = clip.instances.map((item) => item.existence.dur).join('|');
-  const fitPps = useCallback((): number => fitClipPps(clip, scrollRef), [clip, scrollRef]);
-
   useLayoutEffect(() => {
     const seen = seenRef.current;
     const idChanged = seen === null || seen.id !== clip.id;
@@ -84,52 +75,73 @@ export function useClipTimelineView({ clip, t, scrollRef, contentRef }: ClipTime
     seenRef.current = { id: clip.id, duration: clip.duration, blocks: blockKey };
     if (idChanged) autoFitRef.current = true;
     if (!idChanged && !(changed && autoFitRef.current)) return;
-    const next = Math.round(fitPps());
-    if (!idChanged && next === ppsRef.current) return;
+    const next = fitPps();
+    if (!idChanged && Math.abs(next - ppsRef.current) < 1e-9) return;
+    applyView({ pps: next, scrollLeft: 0 });
+  }, [applyView, autoFitRef, blockKey, clip.duration, clip.id, fitPps, ppsRef]);
+}
+
+export function useClipTimelineView({ clip, t, scrollRef }: ClipTimelineViewOptions): ClipTimelineView {
+  const [view, setView] = useState<ClipViewState>({ pps: 90, scrollLeft: 0 });
+  const viewRef = useRef(view);
+  const ppsRef = useRef(view.pps);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const autoFitRef = useRef(true);
+  const blockKey = clip.instances.map((item) => item.existence.dur).join('|');
+  const fitPps = useCallback((): number => fitClipPps(clip, scrollRef), [clip, scrollRef]);
+  const applyView = useCallback((next: ClipViewState): void => {
+    const current = viewRef.current;
+    if (current.pps === next.pps && current.scrollLeft === next.scrollLeft) return;
+    viewRef.current = next;
+    ppsRef.current = next.pps;
+    setView(next);
+  }, []);
+
+  // 新 pps 对应的内容宽度提交后再写 scrollLeft，避免被旧 scrollWidth 截断。
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el !== null) el.scrollLeft = 0;
-    ppsRef.current = next;
-    setPps(next);
-  }, [blockKey, clip.duration, clip.id, fitPps, scrollRef]);
+    if (el !== null) el.scrollLeft = view.scrollLeft;
+  }, [scrollRef, view]);
+  useClipAutoFit({ clip, blockKey, fitPps, ppsRef, autoFitRef, applyView });
 
   /** 改缩放并把 `clientX`（不传则锚播放头）下的时刻钉在原地；手动缩放退出适配态。 */
   const applyPps = useCallback(
     (next: number, clientX?: number): void => {
-      const clamped = clamp(Math.round(next), CLIP_MIN_PPS, CLIP_MAX_PPS);
+      const clamped = clamp(next, CLIP_MIN_PPS, CLIP_MAX_PPS);
       autoFitRef.current = false;
-      const current = ppsRef.current;
-      if (clamped === current) return;
+      const current = viewRef.current;
+      if (Math.abs(clamped - current.pps) < 1e-9) return;
       const el = scrollRef.current;
-      const content = contentRef.current;
-      if (el !== null && content !== null) {
-        el.scrollLeft = zoomedScrollLeft(el, content, current, clamped, tRef.current, clientX, clip.duration);
+      let scrollLeft = current.scrollLeft;
+      if (el !== null) {
+        const pointer = clientX === undefined ? undefined : clientX - el.getBoundingClientRect().left - el.clientLeft;
+        const target = zoomLeft(current.scrollLeft, el.clientWidth, current.pps, clamped, clip.duration, tRef.current, pointer);
+        scrollLeft = clampScrollLeft(target, clip.duration, clamped, el.clientWidth, CLIP_CONTENT_EXTRA);
       }
-      ppsRef.current = clamped;
-      setPps(clamped);
+      applyView({ pps: clamped, scrollLeft });
     },
-    [clip.duration, contentRef, scrollRef],
+    [applyView, clip.duration, scrollRef],
   );
 
   const fitToContent = useCallback((): void => {
     autoFitRef.current = true;
-    const el = scrollRef.current;
-    if (el !== null) el.scrollLeft = 0;
-    const next = Math.round(fitPps());
-    ppsRef.current = next;
-    setPps(next);
-  }, [fitPps, scrollRef]);
+    applyView({ pps: fitPps(), scrollLeft: 0 });
+  }, [applyView, fitPps]);
 
   const leaveFit = useCallback((): void => {
     autoFitRef.current = false;
   }, []);
 
+  const applyRef = useRef(applyPps);
+  applyRef.current = applyPps;
   useEffect(() => {
     const el = scrollRef.current;
     if (el === null) return;
     return attachTimelineWheel(el, (factor, clientX) => {
-      applyPps(ppsRef.current * factor, clientX);
+      applyRef.current(viewRef.current.pps * factor, clientX);
     });
-  }, [applyPps, scrollRef]);
+  }, [scrollRef]);
 
-  return { pps, applyPps, fitToContent, leaveFit };
+  return { pps: view.pps, applyPps, fitToContent, leaveFit };
 }

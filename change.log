@@ -2229,3 +2229,33 @@
 - 测试：新增 `tests/schema/channel.test.ts` 9 条（正例 2 + 负例 7）；`cam.test` / `patch-cam.test` / `cam-to-file.test` 等 20 个夹具改走 `camBlocksOf`；`write.test` 的“段长非法”改成 `arrayContaining`（多出“取景块超出段长”一条是预期连带）。
 - 验证：`npm run check` 133 文件 / 1114 tests 全绿；`check-size` / `check-migrate` / `check-debt` 均 ok。
 - 未做：字幕 / 音频 / 标注 / 遮罩的 channel 分支（按交接路线下一步做字幕，先还“文字被卡压住”）；`host/app` 残留清理（`session.ts` / `BoneTree` 等）等 B 区拆完再动。
+
+## #152 · 2026-12-23 · 主轴 / 片段时间轴正交接入 PR #1 性能优化
+
+**做了什么**
+- 在独立 worktree `E:\github\animation-pipeline-integrate-timeline`（分支 `integrate/timeline-perf`，基于 `master` @ `e4a6bb1`）正交移植 `pr/1`（`optimize/pipeline` @ `7546cfd`）的性能优化，不覆盖 master 现有生命周期：
+  - `host/clip/clip-scale.ts`：刻度候选扩到 3600s，`tickStepFor(pps, spacing=56)` 支持自定义间距与 3600 倍数兜底；`ticksOf(duration, step, from, to)` 支持局部窗口，旧签名保持兼容。
+  - 新增 `host/clip/TimelineTicks.tsx`：按滚动视口窗口生成刻度（512px 分块 + 两侧缓冲），中间刻度按 3 位小数取整、末刻度保留精确 `duration`；末尾标签右对齐并用 `borderRight`；保留 `clip-tl-tick` / `clip-gtl-tick` class 与旧刻度文字格式，片段内轴默认旧格式、主轴传旧 `formatTick`。
+  - 新增 `host/clip/timeline-zoom.ts`：`zoomLeft` 按“指针 → 可见播放头 → 视口中心”定锚点，不逐次读 DOM rect；`clampScrollLeft` 统一夹滚动。
+  - 重写 `host/clip/useClipTimelineView.ts`：保留 `CLIP_MIN_PPS=0.5`、`CLIP_MAX_PPS=400`、`fitTimelinePps` 块平均宽 72px 下限、`leaveFit`、块变化重适配；新增 `CLIP_CONTENT_EXTRA=16` 并让 fit 预算扣 `20+16`，取消 pps 取整并支持连续滚轮累积，视图 state 改为 `{pps, scrollLeft}`。
+  - 新增 `host/clip/useGlobalTimelineView.ts`：拆出主轴视图状态，保留 `viewStateRef` 恢复、`fitTimelinePps`、`MIN_PPS=0.5`、`MAX_PPS=360`、`viewTotal`、`leaveFit` 与 `viewportW=0` 保护；不再在缩放时抢滚动。`GlobalTimelineViewState` 移到该文件并由 `GlobalTimeline.tsx` 重新导出。
+  - `host/clip/GlobalTimeline.tsx`：改为 `baseSpans / baseViewTotal / blockDurs` → `useGlobalTimelineView` → `useClipTrim` 接线，保留 `trim.preview` 与主轨音频 `viewTotal`；刻度改用 `useTimelineTicks(scrollRef, viewTotal, pps, { className:'clip-gtl-tick', spacing:64, active, format:formatTick })`，修掉主轨音频超出片尾无刻度；播放头跟随改用 `ppsRef.current`，保留 `directSeekRef`、`skipAutoScrollRef`、`trim.resizingFile` 保护；文件降至 367 行。
+  - `host/clip/ClipTimeline.tsx`：接 `useClipTimelineView` 与 `useTimelineTicks`，镜头帧拖动改用局部 `ticksOf` 窗口；内容宽为 `xOf(duration, pps) + CLIP_CONTENT_EXTRA`；文件 931 行（cap 同步为 931）。
+  - `host/clip/clip-drag.ts`：`keySnapTargets(..., from=0, to=duration)`、`dragKeyTarget` 只查 `center ± (snapPx/pps+0.001)` 范围刻度，结果与全量搜索保持一致。
+- 新增 `tests/host/clip-timeline.test.tsx`（6 条）覆盖缩放锚点、窗口刻度 / 片尾补点、3600s 刻度步长、`ticksOf` 范围、局部与全量吸附等价、短片段 fit 无 16px 溢出及两个视图 hook 的连续滚轮 / 适配状态；`debt.json` 移除已降到 400 行以下的 `GlobalTimeline.tsx` 并把 `ClipTimeline.tsx` cap 更新为 931。
+
+**为什么这么做**
+- `pr/1` 的整套 `useTimelineZoom` / `fitScale` 与 `master` 新增的 `timeline-fit.ts`、`timeline-wheel.ts`、`useClipTimelineView.ts`、`viewTotal`、`useClipTrim` 存在生命周期和适配策略冲突，直接合并会覆盖现有语义并丢掉标题栏适配、裁剪冻结、视图恢复等行为。
+- 只移植与 master 生命周期无关的性能部分：视口虚拟刻度、稳定缩放锚点与连续缩放、局部吸附和 memo；`fitTimelinePps` 块平均宽 72px 下限、`viewTotal` 主轨音频总长、`useClipTrim` 预览 / 拖拽冻结、`leaveFit`、帧锁 / 跨帧和现有时间轴样式全部原样保留。
+
+**怎么验的**
+- 单测：`tests/host/clip-timeline.test.tsx`、`clip-scale.test.ts`、`clip-drag.test.ts`、`timeline-fit.test.ts` 共 4 文件 / 36 tests 通过。
+- 全量门禁：`npm run check` 退出码 0，`177 passed (177)` 文件 / `1402 passed (1402)` tests（日志 `C:\Users\Lenovo\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\integrate_check.log`）；`npm run build` 通过（vite v8.4.2，623 modules，1.41s）。
+- 真实浏览器（Playwright，`_verify_integrate_browser.py`，日志 `integrate_browser.log`，1440×900，无 console / page 错误）：3600s 长片段 + 主轨音频 dur=5000（`viewTotal` 5000 > `total` 3600）：
+  - 主轴滚到最右后 `.clip-gtl-tick` 仅 12 个、末刻度 `5000s`（证明虚拟渲染且主轨音频尾部有刻度）；内容宽 2500px（5000×0.5 pps），`.clip-gtl-scroll` clientWidth 932。
+  - 主轴同一指针连续滚 4 格 `Ctrl+wheel`：pps 0.5 → 0.50301（比值 1.006012，理论 `e^0.006=1.006018`），指针下时间锚点偏移 0.149px。
+  - 双击进入 3600s 片段内轴：初始 / 缩放后 `.clip-tl-tick` 均 31 个（长期稳定虚拟刻度）；同一指针连续 4 格缩放 pps 0.5 → 0.503（比值 1.006016），锚点偏移 0.346px；内容宽 1836 = 3600×0.5 + 16。
+  - 短片段 fit 留 16px 横向溢出由 `tests/host/clip-timeline.test.tsx` 的单测覆盖（浏览器本次夹具为 3600s，min pps 0.5 按既有策略出现横向滚动，属预期）。
+
+**下一步**
+- 在 worktree 内检查 diff 并提交 `integrate/timeline-perf`；由用户确认后再合并 / rebase 到 `master` 并关闭 `pr/1`。主仓库 `E:\github\animation-pipeline` 至今保持 `master` @ `e4a6bb1` 未改动。

@@ -9,23 +9,33 @@ import { coreKeyTimes } from '../../contract/core-motion.ts';
 
 export const clamp = (value: number, lo: number, hi: number): number => Math.min(Math.max(value, lo), hi);
 
-export const TICK_CANDIDATES = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600] as const;
+export const TICK_CANDIDATES = [
+  0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600,
+] as const;
 
-/** 刻度间隔：保证相邻标签至少 56px，太挤就退到更大的步长。 */
-export function tickStepFor(pps: number): number {
+/** 刻度间隔：保证相邻标签至少 `spacing` px（默认 56），太挤就退到更大的步长。 */
+export function tickStepFor(pps: number, spacing = 56): number {
   for (const step of TICK_CANDIDATES) {
-    if (step * pps >= 56) return step;
+    if (step * pps >= spacing) return step;
   }
-  return TICK_CANDIDATES[TICK_CANDIDATES.length - 1] as number;
+  const largest = TICK_CANDIDATES[TICK_CANDIDATES.length - 1] as number;
+  const multiple = Math.ceil(spacing / Math.max(pps * largest, 1e-9));
+  return largest * Math.max(1, multiple);
 }
 
-/** 0 到 duration 之间的刻度时刻（含两端；`duration` 不整步长时最后补一条）。 */
-export function ticksOf(duration: number, step: number): number[] {
+/** `[from, to]` 窗口内、0 到 duration 之间的刻度时刻（含段尾；`duration` 不整步长时最后补一条）。 */
+export function ticksOf(duration: number, step: number, from = 0, to = duration): number[] {
   const out: number[] = [];
   if (!(step > 0) || !(duration > 0)) return [0];
-  for (let t = 0; t <= duration + 1e-9; t += step) out.push(Math.round(t * 1000) / 1000);
-  const last = out[out.length - 1] as number;
-  if (duration - last > 1e-6) out.push(Math.round(duration * 1000) / 1000);
+  const start = Math.ceil((Math.max(0, from) - 1e-9) / step);
+  const end = Math.min(duration, Math.max(0, to));
+  for (let index = Math.max(0, start); index * step <= end + 1e-9; index += 1) {
+    out.push(Math.round(index * step * 1000) / 1000);
+  }
+  const last = out[out.length - 1] as number | undefined;
+  if (from <= duration && to >= duration && (last === undefined || duration - last > 1e-6)) {
+    out.push(Math.round(duration * 1000) / 1000);
+  }
   return out;
 }
 

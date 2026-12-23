@@ -1,7 +1,7 @@
 // 主轴 · 全局时间轨视图：线性时间轴（刻度 / 节拍轨 / 紧凑片段轨），负责全局拍点和后续音轨等轨道。
 // 和「总览」（大块 clip PPT 式首帧缩略图）共用同一份 project / filmT / 选中与进入回调；
 // 这里所有横坐标都是严格线性 `t × pps`，不设最小块宽，保证拍点与片段边界对得上。
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, MutableRefObject, PointerEvent as ReactPointerEvent } from 'react';
 import type { Project } from '../../contract/schema/project.ts';
 import type { ClipMeta } from './clip-meta.ts';
@@ -15,16 +15,13 @@ import { GlobalClipRow } from '../components/clip/GlobalClipRow.tsx';
 import { GlobalAudioLane, MAIN_AUDIO_ROW_H } from '../components/clip/GlobalAudioLane.tsx';
 import { GlobalAudioAlignButton } from '../components/clip/GlobalAudioAlignButton.tsx';
 import { mainAudioEnd } from './audio-read.ts';
-import { fitTimelinePps } from './timeline-fit.ts';
-import { attachTimelineWheel } from './timeline-wheel.ts';
+import { useTimelineTicks } from './TimelineTicks.tsx';
+import { TIMELINE_PAD_X } from './timeline-zoom.ts';
+import { useGlobalTimelineView } from './useGlobalTimelineView.ts';
+import type { GlobalTimelineViewState } from './useGlobalTimelineView.ts';
 import { useClipTrim } from './useClipTrim.ts';
 
-/** 主轴时间轨的上次视图（缩放 + 横向滚动位置）；提到 ClipShell 持有，切片段内轴 / 总览后回来原样恢复。 */
-export interface GlobalTimelineViewState {
-  pps: number | null;
-  autoFit: boolean;
-  scrollLeft: number;
-}
+export type { GlobalTimelineViewState } from './useGlobalTimelineView.ts';
 
 export interface GlobalTimelineProps {
   readonly project: Project;
@@ -48,21 +45,12 @@ export interface GlobalTimelineProps {
   readonly onCommitClipDuration?: (file: string, duration: number, note: string) => Promise<void>;
 }
 
-const MIN_PPS = 0.5;
 const MAX_PPS = 360;
 /** 适配时片段块平均宽不低于此值（见 timeline-fit）；片段一多就停在该缩放下横向滚动，不硬塞。 */
-const PAD_X = 10;
+const PAD_X = TIMELINE_PAD_X;
 /** 刻度行兼作拍点行：上面 20px 刻度文字，下面 14px 叠橙色拍点菱形（不再单独成轨）。 */
 const RULER_H = 34;
 const CLIP_ROW_H = 44;
-const TICK_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600] as const;
-
-function tickStepForGlobal(pps: number): number {
-  for (const step of TICK_STEPS) {
-    if (step * pps >= 64) return step;
-  }
-  return TICK_STEPS[TICK_STEPS.length - 1] as number;
-}
 
 function formatTick(t: number, step: number): string {
   if (step >= 1) return `${Math.round(t)}s`;
@@ -96,33 +84,36 @@ export function GlobalTimeline({
   const innerRef = useRef<HTMLDivElement | null>(null);
   const localViewRef = useRef<GlobalTimelineViewState>({ pps: null, autoFit: true, scrollLeft: 0 });
   const viewStateRef = viewRef ?? localViewRef;
-  const savedView = viewStateRef.current;
-  const [viewportW, setViewportW] = useState(0);
-  const [pps, setPps] = useState<number>(() => savedView.pps ?? 8);
-  const ppsRef = useRef(pps);
-  ppsRef.current = pps;
-  const [autoFit, setAutoFit] = useState<boolean>(() => (savedView.pps === null ? true : savedView.autoFit));
   const [hint, setHint] = useState<string | null>(null);
-  const restoredScrollRef = useRef(false);
-  const skipAutoScrollRef = useRef(savedView.pps !== null);
-
-  const manualResizeStart = useCallback((): void => {
-    viewStateRef.current.pps = ppsRef.current;
-    viewStateRef.current.autoFit = false;
-    setAutoFit(false);
-  }, [viewStateRef]);
+  const baseSpans = useMemo(() => clipSpansOf(project, meta), [project, meta]);
+  const baseViewTotal = useMemo(() => Math.max(baseSpans.total, mainAudioEnd(project)), [baseSpans, project]);
+  const blockDurs = useMemo(() => baseSpans.spans.map((segment) => segment.duration), [baseSpans]);
+  const { pps, minPps, zoomTo, fitAll: fitView, leaveFit, ppsRef, skipAutoScrollRef } = useGlobalTimelineView({
+    scrollRef,
+    viewStateRef,
+    viewTotal: baseViewTotal,
+    filmT,
+    blockDurs,
+  });
+  const fitAll = useCallback((): void => {
+    fitView();
+    setHint(null);
+  }, [fitView]);
   const trim = useClipTrim({
     pps,
     onCommit: onCommitClipDuration ?? (() => Promise.reject(new Error('未接入片段时长提交'))),
     onHint: setHint,
-    onManualStart: manualResizeStart,
+    onManualStart: leaveFit,
   });
   const liveMeta = useMemo<Readonly<Record<string, ClipMeta>>>(() => {
     const preview = trim.preview;
     if (preview === null) return meta;
     return { ...meta, [preview.file]: { ...meta[preview.file], duration: preview.duration } };
   }, [meta, trim.preview]);
-  const { spans: segments, total } = useMemo(() => clipSpansOf(project, liveMeta), [project, liveMeta]);
+  const { spans: segments, total } = useMemo(
+    () => (trim.preview === null ? baseSpans : clipSpansOf(project, liveMeta)),
+    [baseSpans, liveMeta, project, trim.preview],
+  );
   /** 主轨音频可能超出最后一段 clip：视图总宽按两者较大值算，保证音频块可见。 */
   const viewTotal = useMemo(() => Math.max(total, mainAudioEnd(project)), [project, total]);
 
@@ -135,103 +126,12 @@ export function GlobalTimeline({
       })),
     [segments],
   );
-
-  useLayoutEffect(() => {
-    const element = scrollRef.current;
-    if (element === null) return;
-    const measure = (): void => setViewportW(element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  // 回到时间轨时先把上次横向滚动位置放回去（pps 已在 useState 初始化里恢复，inner 宽度够）。
-  useLayoutEffect(() => {
-    if (restoredScrollRef.current) return;
-    const element = scrollRef.current;
-    if (element === null) return;
-    restoredScrollRef.current = true;
-    const savedLeft = viewStateRef.current.scrollLeft;
-    if (savedLeft > 0) element.scrollLeft = savedLeft;
-  }, [viewStateRef]);
-
-  useEffect(() => {
-    viewStateRef.current.pps = pps;
-    viewStateRef.current.autoFit = autoFit;
-  }, [viewStateRef, pps, autoFit]);
-
-  const usableW = Math.max(60, viewportW - PAD_X * 2);
-  const fitPps = useMemo(() => {
-    if (!(viewTotal > 0) || !(usableW > 0)) return 8;
-    return fitTimelinePps({
-      viewportW: usableW, duration: viewTotal, blockDurs: segments.map((segment) => segment.duration),
-      minPps: MIN_PPS, maxPps: MAX_PPS,
-    });
-  }, [viewTotal, usableW, segments]);
-  const minPps = Math.min(fitPps, MIN_PPS);
-
-  useEffect(() => {
-    if (autoFit) setPps(fitPps);
-  }, [autoFit, fitPps]);
-
-  const fitRef = useRef(fitPps);
-  fitRef.current = fitPps;
-  const viewTotalRef = useRef(viewTotal);
-  viewTotalRef.current = viewTotal;
-  const filmTRef = useRef(filmT);
-  filmTRef.current = filmT;
-
-  /** 改缩放并把 `clientX`（不传则锚播放头 / 视口中心）下的时刻钉在原地。 */
-  const zoomTo = useCallback((next: number, anchorClientX?: number): void => {
-    const fit = fitRef.current;
-    const clamped = clamp(next, Math.min(fit, MIN_PPS), MAX_PPS);
-    const current = ppsRef.current;
-    if (Math.abs(clamped - current) <= 1e-9) return;
-    setAutoFit(false);
-    const el = scrollRef.current;
-    const inner = innerRef.current;
-    const extent = viewTotalRef.current;
-    if (el !== null && inner !== null && extent > 0) {
-      let anchorX = anchorClientX;
-      let anchorTime: number;
-      if (anchorX !== undefined) {
-        anchorTime = clamp((anchorX - inner.getBoundingClientRect().left) / current, 0, extent);
-      } else {
-        const rect = el.getBoundingClientRect();
-        const px = filmTRef.current * current;
-        const inView = px >= el.scrollLeft && px <= el.scrollLeft + el.clientWidth;
-        anchorX = rect.left + PAD_X + (inView ? px - el.scrollLeft : el.clientWidth / 2);
-        anchorTime = inView ? filmTRef.current : clamp((el.scrollLeft + el.clientWidth / 2) / current, 0, extent);
-      }
-      const oldLeft = inner.getBoundingClientRect().left;
-      const nextLeft = Math.max(0, el.scrollLeft + (oldLeft - (anchorX - PAD_X - anchorTime * clamped)));
-      el.scrollLeft = nextLeft;
-      viewStateRef.current.scrollLeft = el.scrollLeft;
-    }
-    viewStateRef.current.pps = clamped;
-    viewStateRef.current.autoFit = false;
-    setPps(clamped);
-  }, [viewStateRef]);
-  const zoomRef = useRef(zoomTo);
-  zoomRef.current = zoomTo;
-
-  const fitAll = useCallback((): void => {
-    viewStateRef.current.pps = fitRef.current;
-    viewStateRef.current.autoFit = true;
-    viewStateRef.current.scrollLeft = 0;
-    setAutoFit(true);
-    setPps(fitRef.current);
-    setHint(null);
-    if (scrollRef.current !== null) scrollRef.current.scrollLeft = 0;
-  }, [viewStateRef]);
-
-  // Ctrl+滚轮缩放（锚指针）；竖向滚轮在有横向溢出时转横向滚动。
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el === null) return;
-    return attachTimelineWheel(el, (factor, clientX) => zoomRef.current(ppsRef.current * factor, clientX));
-  }, []);
+  const ticks = useTimelineTicks(scrollRef, viewTotal, pps, {
+    className: 'clip-gtl-tick',
+    spacing: 64,
+    active: project.clips.length > 0 && total > 0,
+    format: formatTick,
+  });
 
   /** 节拍轨 / 刻度自己触发的 seek：这次 filmT 变化不自动横滚，免得指针下的内容在拖动中途移位。 */
   const directSeekRef = useRef(false);
@@ -243,7 +143,7 @@ export function GlobalTimeline({
     [onSeekFilm],
   );
 
-  // 播放 / 切段 / 点片段时让播放头留在视口里。
+  // 播放 / 切段 / 点片段时让播放头留在视口里；缩放 pps 时不再触发，避免抢走指针锚点。
   useEffect(() => {
     if (directSeekRef.current) {
       directSeekRef.current = false;
@@ -257,12 +157,12 @@ export function GlobalTimeline({
     if (trim.resizingFile !== null) return;
     const el = scrollRef.current;
     if (el === null || !(total > 0)) return;
-    const x = PAD_X + clamp(filmT, 0, total) * pps;
+    const x = PAD_X + clamp(filmT, 0, total) * ppsRef.current;
     const left = el.scrollLeft;
     const right = left + el.clientWidth;
     if (x < left + 16) el.scrollLeft = Math.max(0, x - 16);
     else if (x > right - 24) el.scrollLeft = Math.max(0, x - el.clientWidth * 0.2);
-  }, [filmT, filmPlaying, pps, total, trim.resizingFile]);
+  }, [filmT, filmPlaying, ppsRef, skipAutoScrollRef, total, trim.resizingFile]);
 
   const seekDragRef = useRef(false);
   const timeAtClientX = (clientX: number): number => {
@@ -324,15 +224,6 @@ export function GlobalTimeline({
     commitAddBeat(time, `双击刻度添加拍点 ${time.toFixed(3)}s`);
   };
 
-  const tickStep = tickStepForGlobal(pps);
-  const ticks: number[] = [];
-  if (total > 0) {
-    for (let index = 0; index * tickStep <= total + 1e-9; index += 1) {
-      ticks.push(roundSeek(index * tickStep));
-    }
-    const last = ticks[ticks.length - 1];
-    if (last === undefined || total - last > tickStep * 0.25) ticks.push(roundSeek(total));
-  }
   const playX = clamp(filmT, 0, Math.max(total, 0)) * pps;
 
   return (
@@ -428,11 +319,7 @@ export function GlobalTimeline({
                 onPointerCancel={onRulerUp}
                 onDoubleClick={onRulerDoubleClick}
               >
-                {ticks.map((tick) => (
-                  <span key={`tick-${tick}`} className="clip-gtl-tick" style={{ left: tick * pps }}>
-                    {formatTick(tick, tickStep)}
-                  </span>
-                ))}
+                {ticks}
                 <BeatLane
                   overlay
                   className="clip-gtl-beat-lane"

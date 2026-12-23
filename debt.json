@@ -1,10 +1,10 @@
 {
-  "updatedAt": "2026-12-21",
+  "updatedAt": "2026-12-23",
   "note": "尺寸门禁存量超线冻结账本：只许降不许涨；修好后从 list 删除并下调 count；新增项必须先还旧账，不许直接记新债。",
   "items": [
     {
       "id": "file-over-400",
-      "count": 11,
+      "count": 10,
       "list": [
         "contract/schema/fig.ts",
         "runtime/interpreters/fig-part.ts",
@@ -15,7 +15,6 @@
         "host/clip/ClipShell.tsx",
         "host/clip/ClipStage.tsx",
         "host/clip/ClipTimeline.tsx",
-        "host/clip/GlobalTimeline.tsx",
         "host/clip/hooks/useClipLab.ts"
       ],
       "sizes": {
@@ -27,8 +26,7 @@
         "host/clip/ClipPanel.tsx": 506,
         "host/clip/ClipShell.tsx": 1391,
         "host/clip/ClipStage.tsx": 1125,
-        "host/clip/ClipTimeline.tsx": 934,
-        "host/clip/GlobalTimeline.tsx": 492,
+        "host/clip/ClipTimeline.tsx": 931,
         "host/clip/hooks/useClipLab.ts": 1038
       }
     },
