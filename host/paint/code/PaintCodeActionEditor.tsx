@@ -38,7 +38,7 @@ export function PaintCodeActionEditor({ id, initial, material, code, state, disp
 
   return (
     <div ref={rootRef} className="code-editor" data-testid="code-action-editor">
-      <ActionMetaFields state={state} dispatch={dispatch} />
+      {/* 时间轴相关（时间 / 打关键帧 / 删帧 / 试播）放上半区，紧贴上方属性 dock 方便联动查看；名称等元信息放底部。 */}
       <PaintCodeMiniTimeline
         name={state.label.trim()}
         dur={state.dur}
@@ -51,9 +51,7 @@ export function PaintCodeActionEditor({ id, initial, material, code, state, disp
         onMoveFrame={(frameId, t) => { preview.stop(); dispatch({ type: 'moveFrame', frameId, t }); }}
       />
       <ActionFramePanel state={state} dispatch={dispatch} liveProps={code.props} saving={code.saving} />
-      {state.error === null ? null : <p className="note bad" data-testid="code-editor-error">{state.error}</p>}
-      {code.actionError === null ? null : <p className="note bad" data-testid="code-save-error">{code.actionError}</p>}
-      <div className="btns">
+      <div className="btns code-editor-preview-row">
         <button
           type="button"
           data-testid="code-editor-preview"
@@ -64,6 +62,13 @@ export function PaintCodeActionEditor({ id, initial, material, code, state, disp
         >
           {preview.previewing ? '停止' : '试播'}
         </button>
+      </div>
+      <div className="code-editor-meta">
+        <ActionMetaFields state={state} dispatch={dispatch} />
+        {state.error === null ? null : <p className="note bad" data-testid="code-editor-error">{state.error}</p>}
+        {code.actionError === null ? null : <p className="note bad" data-testid="code-save-error">{code.actionError}</p>}
+      </div>
+      <div className="btns">
         <button type="button" data-testid="code-editor-save" disabled={code.saving} onClick={() => void submit()}>
           {code.saving ? '保存中…' : '保存包装'}
         </button>

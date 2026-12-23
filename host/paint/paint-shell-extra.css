@@ -2200,6 +2200,17 @@ html {
 .code-editor .btns {
   margin-top: 7px;
 }
+.code-editor-preview-row {
+  margin-top: 6px;
+}
+.code-editor-meta {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #2a3442;
+}
+.code-editor-meta > .row:first-child {
+  margin-top: 0;
+}
 
 /* 13.1) 对象 dock + 创建动作 dock 的单段 block 时间轴（2026-12-23） */
 .dock[data-dock='code-object'] .code-reset-row {
@@ -2290,6 +2301,9 @@ html {
 }
 .code-mt {
   margin-top: 7px;
+}
+.code-editor > .code-mt:first-child {
+  margin-top: 0;
 }
 .code-mt-head {
   display: flex;
