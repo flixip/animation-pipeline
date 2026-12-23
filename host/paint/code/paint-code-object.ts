@@ -1,5 +1,5 @@
-// 绘画区程序化实例的「对象状态」：非事件关联的基础变换，仅用于本页预览与查包围盒。
-// 与剪辑区 ClipInstance.placement 同语义：x/y 是包围盒中心在 1920×1080 画幅里的位置。
+// 绘画区程序化实例的「对象状态」：非事件关联的基础变换（视窗 placement），保存到 proto.json 的 placement。
+// 与剪辑区 ClipInstance.placement 同语义：x/y 是包围盒中心在 1920×1080 设计画幅里的位置。
 export interface PaintCodeObjectState {
   readonly x: number;
   readonly y: number;
@@ -22,8 +22,8 @@ export interface PaintObjectField {
 }
 
 export const CODE_OBJECT_FIELDS: readonly PaintObjectField[] = [
-  { id: 'x', label: 'X 位置', step: 10, min: -4000, max: 4000, unit: 'px' },
-  { id: 'y', label: 'Y 位置', step: 10, min: -4000, max: 4000, unit: 'px' },
+  { id: 'x', label: '视窗 X', step: 10, min: -4000, max: 4000, unit: 'px' },
+  { id: 'y', label: '视窗 Y', step: 10, min: -4000, max: 4000, unit: 'px' },
   { id: 'rot', label: '旋转', step: 1, min: -360, max: 360, unit: '°' },
   { id: 'scale', label: '缩放', step: 0.05, min: 0.05, max: 8, unit: '×' },
 ];

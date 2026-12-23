@@ -27,6 +27,7 @@ export interface CanvasViewportProps {
   readonly onBeforePan?: (event: ReactPointerEvent<HTMLCanvasElement>) => boolean;
   readonly onMove?: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
   readonly onUp?: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
+  readonly onCancel?: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
   readonly onLeave?: (event: ReactPointerEvent<HTMLCanvasElement>) => void;
   readonly onDoubleClick?: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
   readonly onContextMenu?: (event: ReactMouseEvent<HTMLCanvasElement>) => void;
@@ -89,6 +90,12 @@ export function CanvasViewport(props: CanvasViewportProps) {
     props.onUp?.(event);
   };
 
+  const cancel = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    if (endPan(event)) return;
+    if (props.onCancel !== undefined) props.onCancel(event);
+    else props.onUp?.(event);
+  };
+
   return (
     <canvas
       ref={canvasRef}
@@ -97,7 +104,7 @@ export function CanvasViewport(props: CanvasViewportProps) {
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
-      onPointerCancel={up}
+      onPointerCancel={cancel}
       onPointerLeave={(event) => {
         if (panRef.current !== null) return;
         props.onLeave?.(event);

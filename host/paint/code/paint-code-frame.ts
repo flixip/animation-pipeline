@@ -9,6 +9,7 @@ import { fitOf } from '../canvas/paint-geom.ts';
 import type { Fit } from '../canvas/paint-geom.ts';
 import { CODE_FRAME_H, CODE_FRAME_W } from './paint-code-object.ts';
 import type { PaintCodeObjectState } from './paint-code-object.ts';
+import { BBOX_HANDLES, rotateHandlePoint } from './paint-code-bbox.ts';
 
 type CodeProto = Extract<Prototype, { engine: 'code' }>;
 const FALLBACK_BOX: Box = { x: 0, y: 0, w: 400, h: 300 };
@@ -77,7 +78,38 @@ function localToWorld(lx: number, ly: number, object: PaintCodeObjectState): { x
   };
 }
 
-/** 画框与 bbox（屏幕坐标多边形）。 */
+/** 选中且未进入鼠标事件调试时画的手柄：四角缩放方块 + 上方旋转圆点与连线。 */
+function drawBboxHandles(
+  ctx: CanvasRenderingContext2D,
+  pts: readonly { readonly x: number; readonly y: number }[],
+  rot: { readonly x: number; readonly y: number },
+): void {
+  const nw = pts[0];
+  const ne = pts[1];
+  if (nw === undefined || ne === undefined) return;
+  const half = BBOX_HANDLES.cornerHalf;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(110,174,238,.95)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo((nw.x + ne.x) / 2, (nw.y + ne.y) / 2);
+  ctx.lineTo(rot.x, rot.y);
+  ctx.stroke();
+  ctx.fillStyle = '#e8f2ff';
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.rect(p.x - half, p.y - half, half * 2, half * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(rot.x, rot.y, half, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 画框与 bbox（屏幕坐标多边形）；选中实线 + 手柄，事件调试时转金色并隐藏手柄。 */
 function drawGuides(
   ctx: CanvasRenderingContext2D,
   cam: Fit,
@@ -85,6 +117,8 @@ function drawGuides(
   object: PaintCodeObjectState,
   width: number,
   height: number,
+  selected: boolean,
+  eventActive: boolean,
 ): void {
   const frame = toScreen(0, 0, cam);
   ctx.save();
@@ -108,12 +142,14 @@ function drawGuides(
     else ctx.lineTo(p.x, p.y);
   });
   ctx.closePath();
-  ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = 'rgba(110,174,238,.85)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = selected ? (eventActive ? 'rgba(245,196,81,.95)' : 'rgba(110,174,238,.95)') : 'rgba(110,174,238,.85)';
+  ctx.lineWidth = selected ? 1.6 : 1.2;
+  if (!selected) ctx.setLineDash([5, 4]);
   ctx.stroke();
   ctx.setLineDash([]);
-  const label = `bbox ${Math.round(box.w)} × ${Math.round(box.h)}`;
+  if (selected && !eventActive) drawBboxHandles(ctx, pts, rotateHandlePoint(box, object, cam));
+  const suffix = eventActive ? ' · 鼠标事件' : '';
+  const label = `bbox ${Math.round(box.w)} × ${Math.round(box.h)}${suffix}`;
   ctx.font = '10px "Microsoft YaHei","PingFang SC",sans-serif';
   const tw = ctx.measureText(label).width;
   const lx = Math.min(Math.max(4, pts[0]?.x ?? 0), width - tw - 12);
@@ -135,6 +171,7 @@ export function paintCodeFrame(
   object: PaintCodeObjectState,
   view: Fit | null,
   show: { readonly grid?: boolean; readonly axes?: boolean } = {},
+  selection: { readonly selected: boolean; readonly eventActive: boolean } = { selected: false, eventActive: false },
 ): PaintCodeFrameInfo {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.max(1, Math.round(size.w * dpr));
@@ -169,7 +206,7 @@ export function paintCodeFrame(
       // 素材 draw 抛错时保留底图，错误正文由右坞就近报。
     }
   }
-  drawGuides(ctx, cam, box, object, size.w, size.h);
+  drawGuides(ctx, cam, box, object, size.w, size.h, selection.selected, selection.eventActive);
   return { box, cam, object };
 }
 

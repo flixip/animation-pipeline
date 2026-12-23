@@ -96,7 +96,7 @@ export function PaintArea() {
   // 两处都递进来，日志才看得出"这一步到底写了什么"。
   const codeMode = scene.found?.proto.engine === 'code';
   const hint = codeMode
-    ? '拖拽 / 滚轮 / 点击由素材当场计算 · 右侧面板调属性与试播动作'
+    ? '点选实例后拖 bbox / 四角 / 圆点调视窗 · 对象状态里开启鼠标事件调试'
     : hintOf(mode, editSub, addMode, bindPick, superPick, pull !== null, paint.bindPickMode);
   const shownStatus = codeMode
     ? (paint.code.loadError ?? (paint.code.material === null ? '正在加载程序化实例…' : '程序化实例预览'))

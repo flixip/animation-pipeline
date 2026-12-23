@@ -9,6 +9,7 @@ import { PaintCodeActions } from './PaintCodeActions.tsx';
 import { CODE_FRAME_H, CODE_FRAME_W, CODE_OBJECT_FIELDS } from './paint-code-object.ts';
 import type { PaintCodeObjectState } from './paint-code-object.ts';
 import type { PaintCodeState } from './usePaintCode.ts';
+import type { CodePointerEvent } from './usePaintCodeInteraction.ts';
 
 type CodeProto = Extract<Prototype, { engine: 'code' }>;
 
@@ -26,7 +27,7 @@ function PropRow({ id, spec, code }: { readonly id: string; readonly spec: Prope
         step={spec.step ?? 1}
         min={spec.min}
         max={spec.max}
-        disabled={!spec.writable || code.playback !== null}
+        disabled={!spec.writable || code.playback !== null || !code.selected}
         onPreview={(next) => code.setProp(id, next)}
         onCommit={set}
       />
@@ -34,12 +35,49 @@ function PropRow({ id, spec, code }: { readonly id: string; readonly spec: Prope
   );
 }
 
+function EventToggles({ code }: { readonly code: PaintCodeState }) {
+  const events: readonly { id: CodePointerEvent; label: string; available: boolean }[] = [
+    { id: 'click', label: '点击', available: code.hasClickAction },
+    { id: 'drag', label: '拖拽', available: code.hasDrag },
+    { id: 'wheel', label: '滚轮', available: code.hasWheel },
+  ];
+  const available = events.filter((item) => item.available);
+  return (
+    <div className="code-event-section" data-testid="code-events">
+      <div className="code-event-head">
+        <strong>鼠标事件（调试）</strong>
+        <span className="muted">{code.selected ? 'bbox 内生效' : '先选中实例'}</span>
+      </div>
+      {available.length === 0 ? (
+        <p className="note">素材没有声明鼠标事件绑定。</p>
+      ) : (
+        <div className="code-event-row">
+          {available.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`code-event-btn${code.eventModes[item.id] ? ' is-on' : ''}`}
+              data-testid={`code-event-${item.id}`}
+              aria-pressed={code.eventModes[item.id]}
+              disabled={!code.selected}
+              onClick={() => code.toggleEvent(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
+  const note = code.selected
+    ? '已选中：拖 bbox 内部移动视窗，拖四角等比缩放，拖上方圆点旋转（Shift 吸附 15°）；点 bbox 外取消选中。placement 写入 proto.json，剪辑区加入该素材时沿用。'
+    : '点击画布中的实例 bbox 选中后：可拖 bbox 移动 / 四角缩放 / 旋转，并在下方开启鼠标事件调试。placement 保存在 proto.json。';
   return (
     <div data-testid="code-object">
-      <p className="note code-object-note">
-        非事件关联的基础变换：决定实例摆在哪、怎么转、多大；画布沿用几何实例视口，能看见 1920×1080 画框、背景网格与实例 bbox（透明处露出背景）。仅本页预览，不写盘。
-      </p>
+      <p className="note code-object-note">{note}</p>
       {CODE_OBJECT_FIELDS.map((field) => (
         <Field key={field.id} label={`${field.label}（${field.unit}）`}>
           <NumField
@@ -48,15 +86,32 @@ function ObjectStateDock({ code }: { readonly code: PaintCodeState }) {
             step={field.step}
             min={field.min}
             max={field.max}
+            disabled={!code.selected}
             onPreview={(next) => code.setObjectField(field.id as keyof PaintCodeObjectState, next)}
-            onCommit={(next) => { code.setObjectField(field.id as keyof PaintCodeObjectState, next); return true; }}
+            onCommit={(next) => {
+              const value: PaintCodeObjectState = { ...code.object, [field.id]: next };
+              void code.commitObject(value);
+              return true;
+            }}
           />
         </Field>
       ))}
       <div className="code-reset-row">
-        <span className="muted">画幅 {CODE_FRAME_W}×{CODE_FRAME_H} · 中心默认 {CODE_FRAME_W / 2},{CODE_FRAME_H / 2}</span>
-        <button type="button" className="code-reset-btn" data-testid="code-object-reset" onClick={code.resetObject}>复位对象状态</button>
+        <span className="muted">
+          画幅 {CODE_FRAME_W}×{CODE_FRAME_H} · {code.objectSaving ? '保存中…' : '中心默认 960,540'}
+        </span>
+        <button
+          type="button"
+          className="code-reset-btn"
+          data-testid="code-object-reset"
+          disabled={!code.selected || code.objectSaving}
+          onClick={() => { void code.resetObject(); }}
+        >
+          复位对象状态
+        </button>
       </div>
+      {code.objectError !== null ? <p className="note bad" data-testid="code-object-error">{code.objectError}</p> : null}
+      <EventToggles code={code} />
     </div>
   );
 }
@@ -82,12 +137,13 @@ function BindingHints({ proto, code }: { readonly proto: CodeProto; readonly cod
     }
   }
   if (hints.length === 0) {
-    hints.push('这份素材没有声明拖拽 / 滚轮 / 点击绑定：只能在上面的属性面板里调。');
+    hints.push('这份素材没有声明拖拽 / 滚轮 / 点击绑定：只能在属性面板里调数值。');
   }
   return (
     <div className="code-hints" data-testid="code-bindings">
+      <p className="note">先点选实例，再在「对象状态」勾选 点击 / 拖拽 / 滚轮 才把对应鼠标事件交给素材；未开启时画布只做选中与 bbox 变换。</p>
       {hints.map((line) => <p key={line} className="note">{line}</p>)}
-      <p className="note">画布：滚轮缩放 · 空格+左键 / 中键平移 · 双击适配；素材：{proto.kind} · 属性调参只在本页预览；自定义包装保存到 proto.json。</p>
+      <p className="note">画布：滚轮缩放 · 空格+左键 / 中键平移 · 双击适配；素材：{proto.kind} · 对象 placement 与自定义包装都保存到 proto.json。</p>
     </div>
   );
 }
@@ -116,12 +172,23 @@ export function PaintCodeDock({ proto, code }: { readonly proto: CodeProto; read
         ) : null}
         {material === null || legacyPlain ? null : (
           <>
+            {!code.selected ? (
+              <p className="note code-select-hint" data-testid="code-base-hint">先点击画布中的实例 bbox 选中，再调属性。</p>
+            ) : null}
             <div data-testid="code-properties">
               {props.length === 0 ? <p className="note">没有外显的连续属性。</p> : null}
               {props.map(([id, spec]) => <PropRow key={id} id={id} spec={spec} code={code} />)}
             </div>
             <div className="code-reset-row">
-              <button type="button" className="code-reset-btn" data-testid="code-reset" onClick={code.resetProps}>复位属性与时长</button>
+              <button
+                type="button"
+                className="code-reset-btn"
+                data-testid="code-reset"
+                disabled={!code.selected || code.playback !== null}
+                onClick={code.resetProps}
+              >
+                复位属性与时长
+              </button>
             </div>
           </>
         )}

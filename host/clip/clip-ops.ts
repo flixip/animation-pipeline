@@ -2,7 +2,7 @@
 //
 // 一条纪律：**实例 = 存在块 + 关键帧轨道**，没有独立的"动作块"列表。往片段里加素材 = 加一个
 // 存在块（默认 2s、居中落在画幅里），关键帧从 0 开始自己长。
-import type { ClipCore, ClipInstance, CoreCard, CoreText } from '../../contract/schema/clip-core.ts';
+import type { ClipCore, ClipInstance, CoreCard, CoreText, CoreTransform } from '../../contract/schema/clip-core.ts';
 import { instanceKindOf } from '../../contract/schema/instance-kind.ts';
 import type { Project } from '../../contract/schema/project.ts';
 import type { Prototype } from '../../contract/schema/prototype.ts';
@@ -116,6 +116,21 @@ export function centerOf(proto: Prototype): { x: number; y: number } {
   return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
 }
 
+/** 程序化素材在绘画区按 1920×1080 设计画幅保存默认 placement；换到别的输出画幅时只按比例换 x/y 像素。 */
+const CODE_DESIGN_W = 1920;
+const CODE_DESIGN_H = 1080;
+
+function initialPlacementOf(proto: Prototype, project: Project): CoreTransform {
+  const saved = proto.engine === 'code' ? proto.placement : undefined;
+  if (saved === undefined) return { x: project.output.w / 2, y: project.output.h / 2, rot: 0, scale: 1 };
+  return {
+    x: (saved.x / CODE_DESIGN_W) * project.output.w,
+    y: (saved.y / CODE_DESIGN_H) * project.output.h,
+    rot: saved.rot,
+    scale: saved.scale,
+  };
+}
+
 /** 新实例 id：先试素材名本身，被占了就加序号（`card` → `card-2`）。 */
 export function uniqueInstanceId(clip: ClipCore, kind: string): string {
   const taken = new Set(clip.instances.map((instance) => instance.id));
@@ -143,7 +158,7 @@ export function addInstanceOf(clip: ClipCore, proto: Prototype, project: Project
     id: uniqueInstanceId(clip, proto.kind),
     proto: proto.kind,
     existence: { at: start, dur },
-    placement: { x: project.output.w / 2, y: project.output.h / 2, rot: 0, scale: 1 },
+    placement: initialPlacementOf(proto, project),
   };
   return withNewFrontInstance({ ...clip, duration }, instance);
 }

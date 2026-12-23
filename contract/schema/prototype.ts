@@ -9,6 +9,7 @@ import { RelPathSchema } from './primitives.ts';
 import { FigProtoShape } from './fig.ts';
 import { assertFig } from './fig-assert.ts';
 import { CustomActionsSchema } from './custom-actions.ts';
+import { CoreTransformSchema } from './clip-core.ts';
 
 /**
  * 程序化原型（H5）：画法是一份工程里的脚本。
@@ -25,6 +26,8 @@ const CodeProtoShape = z
     file: RelPathSchema,
     /** 默认值在 code.js 里（change.log #012）。 */
     spec: z.object({}).strict().default({}),
+    /** 默认摆放（与 ClipInstance.placement 同语义：x/y 为 bbox 中心在 1920×1080 设计画幅里的位置）；缺省居中 960/540/0/1。 */
+    placement: CoreTransformSchema.optional(),
     /** 用户在绘画区定义的动作包装（纯数据，不写 code.js）；缺省视为空表，不往旧 proto.json 补字段。 */
     customActions: CustomActionsSchema.optional(),
   })
